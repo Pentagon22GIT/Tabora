@@ -1,0 +1,8 @@
+Tabora
+Copyright 2026 Pentagon22GIT
+
+TaboraのソースコードはApache License, Version 2.0で提供します。条件の全文はLICENSEにあります。同梱するTabora Fontはプロジェクトで制作したフォントです。
+
+TaboraはApple Inc.から独立したプロジェクトです。macOSはApple Inc.の商標です。AppKit、ApplicationServices、CoreGraphics、CoreText、Carbon、ServiceManagement、ScreenCaptureKitなどのシステムフレームワークはOSが提供し、それぞれの利用条件が適用されます。デスクトップ移動には非公開のSkyLight APIを利用します。
+
+GitHub Actionsのactions/checkoutとgithub/codeql-actionは開発時の検証に使用します。アプリ本体には含まれません。

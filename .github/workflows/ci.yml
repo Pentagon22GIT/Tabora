@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check shell syntax
+        run: for script in Scripts/*.sh Scripts/*.zsh .github/*.sh; do zsh -n "$script" || exit 1; done
+
+      - name: Check product identity
+        run: |
+          grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' VERSION
+          grep -Eq '^[1-9][0-9]*$' BUILD_NUMBER
+          test "$(/usr/libexec/PlistBuddy -c 'Print :BundleIdentifier' Config/OfficialSigning.plist)" = dev.pent.Tabora
+          grep -q 'name: "Tabora"' Package.swift
+
+      - name: Run application, routing and safety tests
+        run: ./Scripts/test.sh ci
+
+      - name: Build Community edition
+        run: ./Scripts/build-community.sh
+
+      - name: Verify Community identity
+        run: |
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' 'build/community/Tabora Community.app/Contents/Info.plist')" = "dev.pent.Tabora.community"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' 'build/community/Tabora Community.app/Contents/Info.plist')" = "Tabora Community"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' 'build/community/Tabora Community.app/Contents/Info.plist')" = "Tabora"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 'build/community/Tabora Community.app/Contents/Info.plist')" = "$(cat VERSION)"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' 'build/community/Tabora Community.app/Contents/Info.plist')" = "$(cat BUILD_NUMBER)"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :TaboraSourceRevision' 'build/community/Tabora Community.app/Contents/Info.plist')" = "$(git rev-parse HEAD)"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :TaboraSourceDirty' 'build/community/Tabora Community.app/Contents/Info.plist')" = "false"
+          cmp Sources/Tabora/Resources/TaboraFont-Regular.otf 'build/community/Tabora Community.app/Contents/Resources/TaboraFont-Regular.otf'
+          codesign --verify --strict --verbose=2 'build/community/Tabora Community.app'

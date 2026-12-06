@@ -5,7 +5,7 @@ import AppKit
 /// owns window geometry, while this panel only reports that transaction.
 final class ConstraintMeasurementProgressPanel: NSObject {
     private let panel: NSPanel
-    private let titleLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField.primaryLabel("")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private let progressIndicator = NSProgressIndicator()
     private lazy var doneButton = NSButton(

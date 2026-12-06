@@ -5,7 +5,7 @@ final class SplitLockNotice: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    private let label = NSTextField(labelWithString: "")
+    private let label = NSTextField.primaryLabel("")
     private var dismissal: Timer?
 
     init() {

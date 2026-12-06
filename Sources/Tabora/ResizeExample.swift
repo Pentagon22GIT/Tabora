@@ -31,7 +31,7 @@ enum ResizeExample {
 
         // Match the active guide and pill in Tabora’s ResizeHandleOverlay.
         let scale: CGFloat = 0.65
-        let accent = Color(nsColor: .controlAccentColor)
+        let accent = Color(nsColor: InterfacePalette.resizeAccent)
         if style.showsSharedBoundary {
             let thickness: CGFloat = style == .windows ? 6 : 3
             let w = thickness * scale
@@ -46,15 +46,15 @@ enum ResizeExample {
                 layer.addFilter(.shadow(color: .black.opacity(0.24), radius: 3 * scale, y: scale))
                 layer.fill(handle, with: .color(accent))
             }
-            ctx.stroke(handle, with:.color(.black.opacity(0.28)), lineWidth:0.5 * scale)
+            ctx.stroke(handle, with:.color(Color(nsColor: InterfacePalette.handleOutline)), lineWidth:0.5 * scale)
         }
         let hotspot = CGPoint(x:boundary, y:area.midY + (style == .windows ? 19 : 0))
         if showsMarks {
             for sign: CGFloat in [-1,1] {
                 let center = CGPoint(x:hotspot.x+sign*(distance+4.10)*scale, y:hotspot.y-0.5*scale)
                 let shape = triangle(center, sign:sign, scale:scale)
-                ctx.fill(shape, with:.color(.black.opacity(0.94)))
-                ctx.stroke(shape, with:.color(.white.opacity(0.96)), lineWidth:scale)
+                ctx.fill(shape, with:.color(Color(nsColor: InterfacePalette.pointerFill).opacity(0.94)))
+                ctx.stroke(shape, with:.color(Color(nsColor: InterfacePalette.pointerOutline).opacity(0.96)), lineWidth:scale)
             }
         }
         pointer(ctx, at:hotspot)
@@ -70,8 +70,8 @@ enum ResizeExample {
         var path = Path()
         path.addLines(outline.map { CGPoint(x:point.x+$0.x,y:point.y+$0.y) })
         path.closeSubpath()
-        ctx.fill(path, with:.color(.black))
-        ctx.stroke(path, with:.color(.white), style:StrokeStyle(lineWidth:1, lineJoin:.round))
+        ctx.fill(path, with:.color(Color(nsColor: InterfacePalette.pointerFill)))
+        ctx.stroke(path, with:.color(Color(nsColor: InterfacePalette.pointerOutline)), style:StrokeStyle(lineWidth:1, lineJoin:.round))
     }
 
     private static func triangle(_ center: CGPoint, sign: CGFloat, scale: CGFloat) -> Path {

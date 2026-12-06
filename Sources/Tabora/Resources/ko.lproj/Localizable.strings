@@ -42,6 +42,7 @@
 "menu.check_updates" = "업데이트 확인…";
 "menu.settings" = "설정…";
 "menu.open_accessibility" = "손쉬운 사용 설정 열기";
+"menu.open_accessibility.device_control" = "기기 제어 열기";
 "menu.reset_state" = "상태 재설정";
 "menu.quit" = "Tabora 종료";
 
@@ -218,8 +219,11 @@
 "setup.about" = "pent.가 개발한 Tabora는 복잡한 초기 설정 없이 창을 배치할 수 있는 앱입니다.";
 "setup.privacy" = "사용자의 개인정보와 선택을 존중합니다. Tabora는 분석·추적 정보를 수집하거나 창 정보와 이미지를 외부로 전송하지 않습니다. 창 배치는 Mac 안에서 처리하며 설정과 허용한 앱별 크기 제약만 로컬에 저장합니다. 선택적인 미리보기 이미지는 메모리에서만 처리합니다.";
 "setup.license" = "Tabora는 Apache License 2.0에 따라 제공됩니다. 이 화면은 앱에 대한 안내이며 새로운 이용 조건에 대한 동의를 요구하지 않습니다. 앱 권한은 macOS 시스템 설정에서 언제든지 변경할 수 있습니다.";
+"setup.patents_title" = "특허에 관한 개발 방침";
+"setup.patents" = "Tabora는 일본에서 유효한 특허권을 존중하며, 창 조작 방식을 설계할 때 일본 특허를 참고합니다.";
 "setup.options" = "시작 설정";
 "setup.permissions" = "창 이동과 크기 변경을 위해 Tabora에 손쉬운 사용 권한을 허용해 주세요.";
+"setup.permissions.device_control" = "윈도우를 이동하거나 크기를 조절하려면 시스템 설정에서 Tabora의 기기 제어를 허용하세요.";
 "setup.optional" = "아래 항목은 선택 사항이며 일반 설정에서 변경할 수 있습니다. 미리보기를 켜는 경우에만 화면 기록 권한을 요청합니다. 로그인 항목은 macOS에서 추가 승인이 필요할 수 있습니다.";
 "setup.continue" = "다음";
 "setup.finish" = "Tabora 시작";
@@ -252,6 +256,7 @@
 "settings.ratio.top" = "위 : 아래";
 "settings.gesture.snap" = "8방향 스냅";
 "settings.gesture.unavailable" = "입력 이벤트를 받을 수 없습니다. Tabora의 손쉬운 사용 권한을 확인하세요.";
+"settings.gesture.unavailable.device_control" = "입력 이벤트를 받을 수 없습니다. 시스템 설정에서 Tabora의 기기 제어 권한을 확인하세요.";
 "settings.replace.occupied" = "창 교체";
 "settings.replace.note" = "맨 앞 그룹에서 사용 중인 칸에 다른 창을 놓으면 해당 칸의 창이 교체됩니다.";
 "settings.ratio.disconnected" = "연결된 화면을 표시합니다. 연결을 해제해도 분할 비율은 유지됩니다.";

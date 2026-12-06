@@ -597,11 +597,11 @@ private final class ResizeHandleView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        guideLayer.backgroundColor = NSColor.systemGray.cgColor
+        guideLayer.backgroundColor = layerColor(InterfacePalette.resizeBoundary)
         guideLayer.opacity = 0
         layer?.addSublayer(guideLayer)
-        pillLayer.backgroundColor = NSColor.white.withAlphaComponent(0.88).cgColor
-        pillLayer.borderColor = NSColor.black.withAlphaComponent(0.28).cgColor
+        pillLayer.backgroundColor = layerColor(InterfacePalette.resizeHandle.withAlphaComponent(0.88))
+        pillLayer.borderColor = layerColor(InterfacePalette.handleOutline)
         pillLayer.borderWidth = 0.5
         pillLayer.shadowColor = NSColor.black.cgColor
         pillLayer.shadowOpacity = 0.24
@@ -1049,6 +1049,11 @@ private final class ResizeHandleView: NSView {
         CATransaction.commit()
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updatePillAppearance(animated: false)
+    }
+
     private func updatePillAppearance(animated: Bool = true) {
         CATransaction.begin()
         if animated {
@@ -1069,8 +1074,8 @@ private final class ResizeHandleView: NSView {
         }
         guideLayer.opacity = style.showsSharedBoundary ? visibleOpacity : 0
         guideLayer.backgroundColor = isDragging
-            ? NSColor.controlAccentColor.cgColor
-            : NSColor.systemGray.cgColor
+            ? layerColor(InterfacePalette.resizeAccent)
+            : layerColor(InterfacePalette.resizeBoundary)
 
         if isAwaitingFirstDragUpdate {
             pillLayer.opacity = 0
@@ -1085,9 +1090,10 @@ private final class ResizeHandleView: NSView {
         }
         pillLayer.borderWidth = 0.5
         pillLayer.shadowOpacity = 0.24
+        pillLayer.borderColor = layerColor(InterfacePalette.handleOutline)
         pillLayer.backgroundColor = isDragging
-            ? NSColor.controlAccentColor.cgColor
-            : NSColor.white.withAlphaComponent(isHovering ? 1 : 0.88).cgColor
+            ? layerColor(InterfacePalette.resizeAccent)
+            : layerColor(InterfacePalette.resizeHandle.withAlphaComponent(isHovering ? 1 : 0.88))
         CATransaction.commit()
         updatePillFrame(animated: animated)
     }
@@ -1209,37 +1215,42 @@ private final class ResizeHandleJunctionView: NSView {
             || descriptor.second.showsResizeCursorAdornment
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateAppearance()
+    }
+
     private func updateAppearance() {
         guard let layer else { return }
         switch descriptor.first.presentationStyle {
         case .mac:
             layer.backgroundColor = isDragging
-                ? NSColor.controlAccentColor.cgColor
-                : NSColor.white.withAlphaComponent(
+                ? layerColor(InterfacePalette.resizeAccent)
+                : layerColor(InterfacePalette.resizeHandle.withAlphaComponent(
                     isHovering ? 0.96 : 0.72
-                ).cgColor
-            layer.borderColor = NSColor.black.withAlphaComponent(0.28).cgColor
+                ))
+            layer.borderColor = layerColor(InterfacePalette.handleOutline)
             layer.borderWidth = 0.5
             layer.cornerRadius = min(bounds.width, bounds.height) / 2
         case .windows:
             layer.backgroundColor = isDragging
-                ? NSColor.controlAccentColor.cgColor
-                : NSColor.systemGray.withAlphaComponent(
+                ? layerColor(InterfacePalette.resizeAccent)
+                : layerColor(InterfacePalette.resizeBoundary.withAlphaComponent(
                     isHovering ? 0.82 : 0.42
-                ).cgColor
+                ))
             layer.borderWidth = 0
             layer.cornerRadius = 1
         case .combined:
             layer.backgroundColor = isDragging
-                ? NSColor.controlAccentColor.cgColor
-                : NSColor.white.withAlphaComponent(
+                ? layerColor(InterfacePalette.resizeAccent)
+                : layerColor(InterfacePalette.resizeHandle.withAlphaComponent(
                     isHovering ? 0.96 : 0.55
-                ).cgColor
+                ))
             layer.borderColor = isDragging
-                ? NSColor.controlAccentColor.cgColor
-                : NSColor.systemGray.withAlphaComponent(
+                ? layerColor(InterfacePalette.resizeAccent)
+                : layerColor(InterfacePalette.resizeBoundary.withAlphaComponent(
                     isHovering ? 0.82 : 0.42
-                ).cgColor
+                ))
             layer.borderWidth = 1
             layer.cornerRadius = min(bounds.width, bounds.height) / 2
         }

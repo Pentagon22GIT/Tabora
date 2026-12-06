@@ -173,7 +173,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.check_updates"), action: #selector(checkForUpdates), keyEquivalent: "")
         menu.addItem(withTitle: L10n.text("menu.settings"), action: #selector(openSettings), keyEquivalent: ",")
-        menu.addItem(withTitle: L10n.text("menu.open_accessibility"), action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        menu.addItem(withTitle: L10n.text(WindowControlPermissionText.openSettings.key), action: #selector(openAccessibilitySettings), keyEquivalent: "").toolTip = L10n.text(WindowControlPermissionText.setup.key)
         menu.addItem(withTitle: L10n.text("menu.reset_state"), action: #selector(resetState), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.quit"), action: #selector(quit), keyEquivalent: "q")
@@ -298,8 +298,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openAccessibilitySettings() {
-        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else { return }
-        NSWorkspace.shared.open(url)
+        NSWorkspace.shared.open(WindowControlPermissionText.settingsURL)
     }
 
     @objc private func resetState() {

@@ -27,8 +27,8 @@ final class DisplaySplitRatioView: NSStackView {
     private let diagram = SplitDiagram()
     private let left = NSSlider()
     private let top = NSSlider()
-    private let leftValue = NSTextField(labelWithString: "")
-    private let topValue = NSTextField(labelWithString: "")
+    private let leftValue = NSTextField.primaryLabel("")
+    private let topValue = NSTextField.primaryLabel("")
 
     init(screen: NSScreen, key: String, settings: AppSettings = .shared) {
         self.settings = settings
@@ -40,13 +40,13 @@ final class DisplaySplitRatioView: NSStackView {
         controls.orientation = .vertical
         controls.alignment = .leading
         controls.spacing = 6
-        let title = NSTextField(labelWithString: screen.localizedName)
+        let title = NSTextField.primaryLabel(screen.localizedName)
         title.font = .systemFont(ofSize: 13, weight: .semibold)
         controls.addArrangedSubview(title)
         let ratio = settings.splitRatio(for: key)
         let grid = NSGridView(views: [
-            [NSTextField(labelWithString: L10n.text("settings.ratio.left")), left, leftValue],
-            [NSTextField(labelWithString: L10n.text("settings.ratio.top")), top, topValue]
+            [NSTextField.primaryLabel(L10n.text("settings.ratio.left")), left, leftValue],
+            [NSTextField.primaryLabel(L10n.text("settings.ratio.top")), top, topValue]
         ])
         for (slider, value, label) in [(left, ratio.left, "settings.ratio.left"), (top, ratio.top, "settings.ratio.top")] {
             slider.minValue = 1

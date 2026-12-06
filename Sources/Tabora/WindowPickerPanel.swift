@@ -457,20 +457,36 @@ final class WindowPickerPanel: NSObject {
     }
 }
 
+private final class PickerMaterialView: NSVisualEffectView {
+    init() {
+        super.init(frame: .zero)
+        blendingMode = .behindWindow
+        state = .active
+        wantsLayer = true
+        updateMaterial()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateMaterial()
+    }
+
+    private func updateMaterial() {
+        material = InterfacePalette.pickerMaterial(for: effectiveAppearance)
+        layer?.backgroundColor = layerColor(InterfacePalette.pickerTint)
+    }
+}
+
 private final class PickerBackdropView: NSView {
-    private let effectView = NSVisualEffectView()
+    private let effectView = PickerMaterialView()
     private let onCancel: () -> Void
 
     init(onCancel: @escaping () -> Void) {
         self.onCancel = onCancel
         super.init(frame: .zero)
         wantsLayer = true
-        effectView.blendingMode = .behindWindow
-        effectView.material = .hudWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.backgroundColor = NSColor.black
-            .withAlphaComponent(0.12).cgColor
         addSubview(effectView)
     }
 
@@ -489,7 +505,7 @@ private final class PickerBackdropView: NSView {
 private final class PickerZoneView: NSView {
     private let previewLoader: PreviewImageLoader
     private let onCancel: () -> Void
-    private let effectView = NSVisualEffectView()
+    private let effectView = PickerMaterialView()
     private let scrollView = NSScrollView()
     private let canvas = CenteredCardCanvas()
     private var scrollObserver: NSObjectProtocol?
@@ -554,11 +570,6 @@ private final class PickerZoneView: NSView {
     ) {
         wantsLayer = true
 
-        effectView.blendingMode = .behindWindow
-        effectView.material = .hudWindow
-        effectView.state = .active
-        effectView.wantsLayer = true
-        effectView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
         addSubview(effectView)
 
         scrollView.drawsBackground = false
@@ -679,7 +690,7 @@ private final class WindowCardButton: NSButton {
     private let actionHandler: (ManagedWindow, SnapZone) -> Void
     private let previewView = NSImageView()
     private let placeholderIconView = NSImageView()
-    private let titleField = NSTextField(labelWithString: "")
+    private let titleField = NSTextField.primaryLabel("")
     private var tracking: NSTrackingArea?
     private var didRequestPreview = false
 
@@ -737,8 +748,7 @@ private final class WindowCardButton: NSButton {
         previewView.layer?.cornerRadius = 6
         previewView.layer?.masksToBounds = true
         previewView.layer?.borderWidth = 0
-        previewView.layer?.borderColor = NSColor.controlAccentColor.cgColor
-        previewView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.18).cgColor
+        updateThumbnailColors()
 
         placeholderIconView.image = window.appIcon
         placeholderIconView.imageScaling = .scaleProportionallyDown
@@ -748,11 +758,21 @@ private final class WindowCardButton: NSButton {
         titleField.alignment = .left
         titleField.lineBreakMode = .byTruncatingTail
         titleField.maximumNumberOfLines = 1
-        titleField.textColor = .labelColor
+        titleField.textColor = InterfacePalette.primaryText
 
         addSubview(previewView)
         addSubview(placeholderIconView)
         addSubview(titleField)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateThumbnailColors()
+    }
+
+    private func updateThumbnailColors() {
+        previewView.layer?.borderColor = layerColor(.controlAccentColor)
+        previewView.layer?.backgroundColor = layerColor(InterfacePalette.thumbnailFill)
     }
 
     func clearPreview() {

@@ -39,6 +39,7 @@ final class InstallationLifecycleTests: XCTestCase {
     func testNoticeRevisionIsIndependentFromSetupAndLanguage() {
         let defaults = MemoryInstallationDefaults()
         let domain = "dev.pent.Tabora"
+        defaults.set("1", forKey: AppInformationNotice.viewedRevisionKey)
         defaults.set(true, forKey: InstallationLifecycle.completionKey)
         XCTAssertFalse(InstallationLifecycle.needsSetup(domain: domain, defaults: defaults))
         XCTAssertTrue(AppInformationNotice.needsPresentation(domain: domain, defaults: defaults))

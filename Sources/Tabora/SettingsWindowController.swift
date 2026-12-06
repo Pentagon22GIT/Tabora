@@ -101,7 +101,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let scrollView = NSScrollView()
     private let settingsDocumentView = FlippedSettingsDocumentView()
     private let navigation = NSTableView()
-    private let heading = NSTextField(labelWithString: "")
+    private let heading = NSTextField.primaryLabel("")
     private var categoryViews: [SettingsCategory: NSView] = [:]
     private var categoryContentConstraints: [NSLayoutConstraint] = []
     var onRemoval: ((AppRemovalChoice) -> Void)?
@@ -126,26 +126,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     )
     private var pendingLanguage = L10n.language
     private let missionControlGroupMigrationCheckbox = SettingsSwitch(title: L10n.text("settings.experimental.group_migration.checkbox"), target: nil, action: nil)
-    private let missionControlGroupMigrationRuntimeStatus = NSTextField(
-        labelWithString: L10n.text("settings.experimental.api_status.pending")
+    private let missionControlGroupMigrationRuntimeStatus = NSTextField.primaryLabel(L10n.text("settings.experimental.api_status.pending")
     )
     private let restoreSizeOnMoveCheckbox = SettingsSwitch(title: L10n.text("settings.general.restore_size.checkbox"), target: nil, action: nil)
     private let linkedResizeCheckbox = SettingsSwitch(title: L10n.text("settings.general.linked_resize.checkbox"), target: nil, action: nil)
     private let raiseConnectedWindowsOnClickCheckbox = SettingsSwitch(title: L10n.text("settings.general.raise_group.checkbox"), target: nil, action: nil)
     private let resizeCursorAdornmentCheckbox = SettingsSwitch(title: L10n.text("settings.general.resize_cursor.checkbox"), target: nil, action: nil)
     private let resizeCursorAdornmentDistanceSlider = NSSlider()
-    private let resizeCursorAdornmentDistanceValue = NSTextField(labelWithString: "")
+    private let resizeCursorAdornmentDistanceValue = NSTextField.primaryLabel("")
     private let edgeThresholdSlider = NSSlider()
-    private let edgeThresholdValue = NSTextField(labelWithString: "")
+    private let edgeThresholdValue = NSTextField.primaryLabel("")
     private let cornerBandSlider = NSSlider()
-    private let cornerBandValue = NSTextField(labelWithString: "")
+    private let cornerBandValue = NSTextField.primaryLabel("")
     private let sideDwellExpansionCheckbox = SettingsSwitch(title: L10n.text("settings.general.side_dwell.checkbox"), target: nil, action: nil)
     private let sideDwellDurationSlider = NSSlider()
-    private let sideDwellDurationValue = NSTextField(labelWithString: "")
+    private let sideDwellDurationValue = NSTextField.primaryLabel("")
     private let missionControlLatestPreviewCheckbox = SettingsSwitch(title: L10n.text("settings.experimental.latest_preview.checkbox"), target: nil, action: nil)
     private let assistLayoutSwitchingCheckbox = SettingsSwitch(title: L10n.text("settings.general.assist.checkbox"), target: nil, action: nil)
-    private let workspaceEdgeDelayStatus = NSTextField(
-        labelWithString: L10n.text("settings.experimental.workspace.status.checking")
+    private let workspaceEdgeDelayStatus = NSTextField.primaryLabel(L10n.text("settings.experimental.workspace.status.checking")
     )
     private lazy var delayWorkspaceEdgeButton = NSButton(
         title: L10n.text("settings.experimental.workspace.delay_button"),
@@ -158,7 +156,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         action: #selector(resetWorkspaceEdgeDelay)
     )
     private let previewMemoryLimitSlider = NSSlider()
-    private let previewMemoryLimitValue = NSTextField(labelWithString: "")
+    private let previewMemoryLimitValue = NSTextField.primaryLabel("")
     private lazy var clearPreviewCacheButton = NSButton(
         title: L10n.text("settings.experimental.preview.clear_cache"),
         target: self,
@@ -327,7 +325,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshGestureOptions()
         if requested && gestureRegistrationPending?() == true {
             let alert = NSAlert()
-            alert.messageText = L10n.text("settings.gesture.unavailable")
+            alert.messageText = L10n.text(WindowControlPermissionText.gestureUnavailable.key)
             alert.runModal()
         }
     }
@@ -351,7 +349,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         sidebar.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(sidebar)
 
-        let sidebarTitle = NSTextField(labelWithString: SettingsTitleFont.title)
+        let sidebarTitle = NSTextField.primaryLabel(SettingsTitleFont.title)
         sidebarTitle.font = SettingsTitleFont.font
         sidebarTitle.translatesAutoresizingMaskIntoConstraints = false
         sidebar.addSubview(sidebarTitle)
@@ -495,8 +493,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         stack.addArrangedSubview(previewNote)
         groupRows(from: windowPreviewsCheckbox, in: stack)
 
-        let languageTitle = NSTextField(
-            labelWithString: L10n.text("settings.language.title")
+        let languageTitle = NSTextField.primaryLabel(L10n.text("settings.language.title")
         )
         languageTitle.font = .systemFont(ofSize: 13, weight: .medium)
         stack.addArrangedSubview(languageTitle)
@@ -642,8 +639,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         linkedResizeOptionsStack.addArrangedSubview(resizeCursorAdornmentNote)
         demo(.resize("cursor"), title: resizeCursorAdornmentCheckbox.title, from: resizeCursorAdornmentCheckbox, in: linkedResizeOptionsStack)
 
-        let resizeCursorAdornmentDistanceTitle = NSTextField(
-            labelWithString: L10n.text("settings.general.resize_cursor.distance")
+        let resizeCursorAdornmentDistanceTitle = NSTextField.primaryLabel(L10n.text("settings.general.resize_cursor.distance")
         )
         cursorDistanceTitle = resizeCursorAdornmentDistanceTitle
         resizeCursorAdornmentDistanceTitle.font = .systemFont(ofSize: 13, weight: .medium)
@@ -804,10 +800,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         stack.addArrangedSubview(note)
 
         let grid = NSGridView()
+        grid.yPlacement = .center
+        grid.rowAlignment = .none
         grid.rowSpacing = 8
         grid.columnSpacing = 10
         for action in ShortcutAction.allCases {
-            let label = NSTextField(labelWithString: action.title)
+            let label = NSTextField.primaryLabel(action.title)
             if action == .toggleSplitLock { gestureLabels.append(label) }
             let button = NSButton(
                 title: L10n.text("common.not_set"),
@@ -832,7 +830,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             grid.addRow(with: [label, button, clearButton])
         }
         let titleWidth = ShortcutAction.allCases.map {
-            NSTextField(labelWithString: $0.title).fittingSize.width
+            NSTextField.primaryLabel($0.title).fittingSize.width
         }.max() ?? 0
         grid.column(at: 0).width = ceil(titleWidth)
         grid.column(at: 1).width = 150
@@ -913,8 +911,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         stack.addArrangedSubview(latestPreviewNote)
         groupRows(from: missionControlLatestPreviewCheckbox, in: stack)
 
-        let workspaceEdgeTitle = NSTextField(
-            labelWithString: L10n.text("settings.experimental.workspace.title")
+        let workspaceEdgeTitle = NSTextField.primaryLabel(L10n.text("settings.experimental.workspace.title")
         )
         workspaceEdgeTitle.font = .systemFont(ofSize: 13, weight: .medium)
         stack.addArrangedSubview(workspaceEdgeTitle)
@@ -935,8 +932,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         groupRows(from: workspaceEdgeTitle, in: stack)
 
 
-        let previewMemoryTitle = NSTextField(
-            labelWithString: L10n.text("settings.experimental.preview.title")
+        let previewMemoryTitle = NSTextField.primaryLabel(L10n.text("settings.experimental.preview.title")
         )
         previewMemoryTitle.font = .systemFont(ofSize: 13, weight: .medium)
         stack.addArrangedSubview(previewMemoryTitle)
@@ -1087,9 +1083,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         caption.font = .systemFont(ofSize: 12, weight: .medium)
         caption.textColor = .secondaryLabelColor
         let host = NSHostingView(rootView: OperationPreview(scene: item.scene, title: item.title))
-        previewPanel.wantsLayer = true
-        previewPanel.layer?.cornerRadius = 10
-        previewPanel.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
         for child in [caption, host] {
             child.translatesAutoresizingMaskIntoConstraints = false
             previewPanel.addSubview(child)
@@ -1122,11 +1115,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             ])
             return header
         }
-        let cell = NSTableCellView()
+        let cell = SettingsSidebarCell()
         let icon = NSImageView()
         icon.image = NSImage(systemSymbolName: category.symbol, accessibilityDescription: nil)
         icon.contentTintColor = .controlAccentColor
-        let label = NSTextField(labelWithString: category.title)
+        let label = NSTextField.primaryLabel(category.title)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.lineBreakMode = .byTruncatingTail
         cell.toolTip = category.title
@@ -1202,7 +1195,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         slider: NSSlider,
         valueLabel: NSTextField
     ) {
-        let titleField = NSTextField(labelWithString: title)
+        let titleField = NSTextField.primaryLabel(title)
         titleField.font = .systemFont(ofSize: 13, weight: .medium)
 
         let detailField = NSTextField(wrappingLabelWithString: detail)
@@ -1227,7 +1220,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     private func addResizeMenu(_ menu: NSPopUpButton, title: String, detail: NSTextField,
                                action: Selector, preview: String) {
-        let label = NSTextField(labelWithString: title)
+        let label = NSTextField.primaryLabel(title)
         label.font = .systemFont(ofSize: 13, weight: .medium)
         let line = NSStackView()
         line.addView(label, in: .leading)
@@ -1246,7 +1239,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
 
     private func sectionTitle(_ text: String) -> NSTextField {
-        let field = NSTextField(labelWithString: text)
+        let field = NSTextField.primaryLabel(text)
         field.font = .systemFont(ofSize: 15, weight: .semibold)
         return field
     }
@@ -1291,13 +1284,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             Int(settings.resizeCursorAdornmentDistance.rounded())
         )
         resizeCursorAdornmentDistanceValue.textColor = resizeCursorAdornmentDistanceSlider
-            .isEnabled ? .labelColor : .tertiaryLabelColor
+            .isEnabled ? InterfacePalette.primaryText : .tertiaryLabelColor
         linkedResizeOptionsStack.alphaValue = settings.linkedResizeEnabled
             ? 1
             : 0.45
         sideDwellExpansionCheckbox.state = settings.sideDwellExpansionEnabled ? .on : .off
         sideDwellDurationSlider.isEnabled = settings.sideDwellExpansionEnabled
-        sideDwellDurationValue.textColor = settings.sideDwellExpansionEnabled ? .labelColor : .tertiaryLabelColor
+        sideDwellDurationValue.textColor = settings.sideDwellExpansionEnabled ? InterfacePalette.primaryText : .tertiaryLabelColor
         sideDwellDurationSlider.doubleValue = settings.sideDwellDuration
         sideDwellDurationValue.stringValue = L10n.format(
             "value.seconds",
@@ -1349,7 +1342,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         previewMemoryLimitSlider.isEnabled = settings.groupPreviewAvailable
         clearPreviewCacheButton.isEnabled = settings.windowPreviewsEnabled
         previewMemoryLimitValue.textColor = settings.groupPreviewAvailable
-            ? .labelColor
+            ? InterfacePalette.primaryText
             : .tertiaryLabelColor
         refreshConstraintRecords()
 
@@ -1383,7 +1376,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             let controlID = "constraint-record-\(index)"
             constraintIdentitiesByControlID[controlID] = record.identity
 
-            let appName = NSTextField(labelWithString: record.displayName)
+            let appName = NSTextField.primaryLabel(record.displayName)
             appName.font = .systemFont(ofSize: 13, weight: .semibold)
             appName.lineBreakMode = .byTruncatingMiddle
             appName.toolTip = record.displayName
@@ -1627,11 +1620,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             L10n.text("constraint.bound.max_width"),
             L10n.text("constraint.bound.max_height")
         ].map {
-            NSTextField(labelWithString: $0)
+            NSTextField.primaryLabel($0)
         }
         let values = AppConstraintBound.allCases.map { bound -> NSTextField in
-            let value = NSTextField(
-                labelWithString: constraintDisplayValue(
+            let value = NSTextField.primaryLabel(constraintDisplayValue(
                     record.knownValue(for: bound)
                 )
             )
@@ -2071,9 +2063,16 @@ private final class SettingsSidebarCategoryRow: NSTableRowView {
 
 private final class SettingsSidebar: NSView {
     override func draw(_ dirtyRect: NSRect) {
-        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        NSColor(srgbRed: dark ? 0.17 : 0.969, green: dark ? 0.17 : 0.969,
-                blue: dark ? 0.18 : 0.975, alpha: 1).setFill()
+        InterfacePalette.sidebar.setFill()
         bounds.intersection(dirtyRect).fill()
+    }
+}
+
+private final class SettingsSidebarCell: NSTableCellView {
+    override var backgroundStyle: NSView.BackgroundStyle {
+        didSet {
+            textField?.textColor = backgroundStyle == .emphasized
+                ? .alternateSelectedControlTextColor : InterfacePalette.primaryText
+        }
     }
 }

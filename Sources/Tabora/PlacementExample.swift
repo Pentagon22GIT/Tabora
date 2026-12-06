@@ -75,7 +75,7 @@ enum PlacementExample {
                     let (top,bottom) = empty.divided(atDistance:empty.height/2,from:.minYEdge)
                     slot(top)
                     slot(bottom)
-                    ctx.draw(Text("⌥").font(.system(size:14,weight:.bold)),at:CGPoint(x:right.midX,y:right.midY))
+                    ctx.draw(Text("⌥").foregroundColor(Color(nsColor: InterfacePalette.primaryText)).font(.system(size:14,weight:.bold)),at:CGPoint(x:right.midX,y:right.midY))
                 } else {
                     slot(empty)
                 }

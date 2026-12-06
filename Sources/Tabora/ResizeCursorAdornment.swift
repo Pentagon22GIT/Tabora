@@ -130,8 +130,8 @@ private final class ResizeCursorAdornmentView: NSView {
         // Match the macOS pointer language: compact black-filled triangles
         // with a thin white edge. The glyph size is intentionally fixed; only
         // its clearance from the real cursor is user-adjustable.
-        NSColor.black.withAlphaComponent(0.94).setFill()
-        NSColor.white.withAlphaComponent(0.96).setStroke()
+        InterfacePalette.pointerFill.withAlphaComponent(0.94).setFill()
+        InterfacePalette.pointerOutline.withAlphaComponent(0.96).setStroke()
         for path in paths {
             path.lineWidth = ResizeCursorAdornmentMetrics.outlineWidth
             path.lineJoinStyle = .round

@@ -79,6 +79,20 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    func testWindowControlPermissionNamesAcrossOSVersions() throws {
+        for language in languages {
+            let table = try localizationTable(language: language, name: "Localizable")
+            for item in WindowControlPermissionText.allCases {
+                let old = try XCTUnwrap(table[item.key(forOSMajor: 26)])
+                let new = try XCTUnwrap(table[item.key(forOSMajor: 27)])
+                XCTAssertNotEqual(old, new)
+                XCTAssertEqual(table[item.key(forOSMajor: 28)], new)
+            }
+        }
+        XCTAssertEqual(L10n.text(WindowControlPermissionText.openSettings.key(forOSMajor: 27), language: .japanese),
+                       "デバイスの制御を開く")
+    }
+
     func testPermissionDescriptionsExistInEveryLanguage() throws {
         let expected = Set([
             "NSAccessibilityUsageDescription",

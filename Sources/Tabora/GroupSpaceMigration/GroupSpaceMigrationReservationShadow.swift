@@ -516,7 +516,7 @@ private final class GroupSpaceMigrationReservationShadowView: NSView {
             let frame = item.frame.intersection(bounds).insetBy(dx: 1, dy: 1)
             guard frame.width > 8, frame.height > 8 else { continue }
             let radius = min(10, frame.width * 0.06, frame.height * 0.06)
-            NSColor.black.withAlphaComponent(0.43).setFill()
+            InterfacePalette.scrim.withAlphaComponent(0.43).setFill()
             NSBezierPath(
                 roundedRect: frame,
                 xRadius: radius,
@@ -580,7 +580,7 @@ private final class GroupSpaceMigrationReservationShadowView: NSView {
             )
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: NSColor.white,
+                .foregroundColor: InterfacePalette.textOnScrim,
                 .paragraphStyle: centeredParagraphStyle
             ]
             return (

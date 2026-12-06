@@ -1,11 +1,7 @@
 import SwiftUI
 
 enum PreviewWindow {
-    static let screenBackground = Color(nsColor: NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let gray: CGFloat = dark ? 0.19 : 0.975
-        return NSColor(srgbRed: gray, green: gray, blue: gray, alpha: 1)
-    })
+    static let screenBackground = Color(nsColor: InterfacePalette.previewScreen)
     static let screenSize = CGSize(width: 224, height: 140)
 
     static func workArea(in size: CGSize) -> CGRect {

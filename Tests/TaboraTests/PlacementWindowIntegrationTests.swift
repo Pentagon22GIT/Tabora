@@ -444,8 +444,13 @@ final class PlacementWindowIntegrationTests: XCTestCase {
                 return
             }
             XCTAssertEqual(registry.limits(for: candidateApp.identity).minWidth, savedWidth)
-            XCTAssertGreaterThanOrEqual(right.width, ceil(screen.visibleFrame.width * 0.56) - 1)
-            XCTAssertLessThan(right.width, start.width)
+            XCTAssertGreaterThanOrEqual(right.width, actualMinimum - 1)
+            if start.width > actualMinimum + 1 {
+                XCTAssertLessThan(right.width, start.width)
+            } else {
+                // A narrow source display can open the fixture at its minimum already.
+                XCTAssertEqual(right.width, actualMinimum, accuracy: 1)
+            }
             XCTAssertEqual(left.maxX, right.minX, accuracy: 1)
             XCTAssertEqual(right.maxX, screen.visibleFrame.maxX, accuracy: 1)
             return

@@ -11,12 +11,7 @@ final class OverlayPanel {
     private var isShowing = false
     private var displayedTargetFrame: CGRect?
     private var displayedCandidateFrames: [CGRect]?
-    private static let zoneColor = NSColor(
-        srgbRed: CGFloat(0x50) / 255,
-        green: CGFloat(0x8D) / 255,
-        blue: CGFloat(0xE5) / 255,
-        alpha: 1
-    )
+    private var displayedCandidateIndex = 0
 
     init() {
         panel = Self.makePanel()
@@ -24,6 +19,14 @@ final class OverlayPanel {
         applyStyle(to: panel, isActive: true)
         applyStyle(to: secondaryPanel, isActive: false)
         configureCandidatePresentationLayers()
+        (panel.contentView as? PlacementGuideView)?.appearanceChanged = { [weak self] in
+            guard let self else { return }
+            if let frames = displayedCandidateFrames {
+                applyCandidatePresentation(targetFrames: frames, activeIndex: displayedCandidateIndex, animated: false)
+            } else {
+                applyStyle(to: panel, isActive: true)
+            }
+        }
     }
 
     private static func makePanel() -> NSPanel {
@@ -40,7 +43,7 @@ final class OverlayPanel {
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
 
-        let view = NSView()
+        let view = PlacementGuideView()
         view.wantsLayer = true
         view.layer?.cornerRadius = 12
         view.layer?.masksToBounds = true
@@ -120,6 +123,7 @@ final class OverlayPanel {
         isShowing = true
         displayedTargetFrame = completedFrame
         displayedCandidateFrames = targetFrames
+        displayedCandidateIndex = activeIndex
         secondaryPanel.orderOut(nil)
 
         // Keep the original left/right half guide in place and only divide
@@ -162,7 +166,7 @@ final class OverlayPanel {
     ) {
         guard targetFrames.count == 2,
               targetFrames.indices.contains(activeIndex),
-              let contentLayer = panel.contentView?.layer else { return }
+              let view = panel.contentView, let contentLayer = view.layer else { return }
 
         let containerFrame = targetFrames.reduce(targetFrames[0]) {
             $0.union($1)
@@ -175,9 +179,7 @@ final class OverlayPanel {
         // Keep the shared outer half-guide visible, but slightly softer
         // than the currently selected candidate. This preserves the full
         // two-choice shape while making ownership obvious at a glance.
-        contentLayer.borderColor = Self.zoneColor
-            .withAlphaComponent(0.56)
-            .cgColor
+        contentLayer.borderColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(0.56))
         contentLayer.borderWidth = 1.5
         contentLayer.cornerRadius = 12
         contentLayer.maskedCorners = [
@@ -209,12 +211,8 @@ final class OverlayPanel {
             let isActive = index == activeIndex
             layer.isHidden = false
             layer.frame = localFrame
-            layer.backgroundColor = Self.zoneColor
-                .withAlphaComponent(isActive ? 0.30 : 0.07)
-                .cgColor
-            layer.borderColor = Self.zoneColor
-                .withAlphaComponent(isActive ? 0.95 : 0.42)
-                .cgColor
+            layer.backgroundColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.30 : 0.07))
+            layer.borderColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.95 : 0.42))
             layer.borderWidth = isActive ? 2.0 : 1.25
             layer.cornerRadius = 12
             if abs(target.maxY - containerFrame.maxY) <= 0.75 {
@@ -235,9 +233,7 @@ final class OverlayPanel {
         let dividerY = targetFrames[lowerIndex].maxY - containerFrame.minY
         let dividerThickness: CGFloat = 1.5
         candidateDividerLayer.isHidden = false
-        candidateDividerLayer.backgroundColor = Self.zoneColor
-            .withAlphaComponent(0.55)
-            .cgColor
+        candidateDividerLayer.backgroundColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(0.55))
         candidateDividerLayer.frame = CGRect(
             x: 0,
             y: dividerY - dividerThickness / 2,
@@ -303,12 +299,9 @@ final class OverlayPanel {
     }
 
     private func applyStyle(to panel: NSPanel, isActive: Bool) {
-        panel.contentView?.layer?.backgroundColor = Self.zoneColor
-            .withAlphaComponent(isActive ? 0.22 : 0.15)
-            .cgColor
-        panel.contentView?.layer?.borderColor = Self.zoneColor
-            .withAlphaComponent(isActive ? 0.90 : 0.64)
-            .cgColor
+        guard let view = panel.contentView else { return }
+        panel.contentView?.layer?.backgroundColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.22 : 0.15))
+        panel.contentView?.layer?.borderColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.90 : 0.64))
         panel.contentView?.layer?.borderWidth = isActive ? 2 : 1.5
     }
 
@@ -321,5 +314,14 @@ final class OverlayPanel {
             && abs(lhs.minY - rhs.minY) <= tolerance
             && abs(lhs.width - rhs.width) <= tolerance
             && abs(lhs.height - rhs.height) <= tolerance
+    }
+}
+
+private final class PlacementGuideView: NSView {
+    var appearanceChanged: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        appearanceChanged?()
     }
 }

@@ -42,6 +42,7 @@
 "menu.check_updates" = "检查更新…";
 "menu.settings" = "设置…";
 "menu.open_accessibility" = "打开辅助功能设置";
+"menu.open_accessibility.device_control" = "打开设备控制";
 "menu.reset_state" = "重置状态";
 "menu.quit" = "退出 Tabora";
 
@@ -218,8 +219,11 @@
 "setup.about" = "Tabora 由 pent. 开发，帮助您轻松排列窗口，无需复杂的初始设置。";
 "setup.privacy" = "我们尊重您的隐私和选择。Tabora 不收集分析或跟踪数据，也不向外部发送窗口信息或图像。窗口排列在本机处理，设置及您允许的应用尺寸限制保存在本地。预览图像为可选功能，仅在内存中处理。";
 "setup.license" = "Tabora 根据 Apache License 2.0 提供。本页面仅介绍应用，不要求您接受新的使用条件。您可随时在 macOS 系统设置中更改应用权限。";
+"setup.patents_title" = "专利与开发方针";
+"setup.patents" = "Tabora 尊重在日本有效的专利权，并在设计窗口操作方式时参考日本专利。";
 "setup.options" = "开始使用";
 "setup.permissions" = "请允许 Tabora 的辅助功能权限，以移动窗口和调整大小。";
+"setup.permissions.device_control" = "要移动窗口或调整窗口大小，请在系统设置中允许 Tabora 控制设备。";
 "setup.optional" = "以下选项均为可选，可稍后在通用设置中更改。仅在启用预览时请求屏幕录制权限。登录项可能需要在 macOS 中额外批准。";
 "setup.continue" = "继续";
 "setup.finish" = "开始使用 Tabora";
@@ -252,6 +256,7 @@
 "settings.ratio.top" = "上 : 下";
 "settings.gesture.snap" = "八方向贴靠";
 "settings.gesture.unavailable" = "无法接收输入事件。请检查 Tabora 的辅助功能权限。";
+"settings.gesture.unavailable.device_control" = "无法获取输入事件。请在系统设置中检查 Tabora 的设备控制权限。";
 "settings.replace.occupied" = "替换窗口";
 "settings.replace.note" = "将窗口拖放到最前方窗口组中已占用的位置，即可替换该位置的窗口。";
 "settings.ratio.disconnected" = "仅显示已连接的显示器。重新连接后会恢复其分割比例。";

@@ -287,17 +287,11 @@ private final class VirtualResizeCanvas {
 }
 
 private final class VirtualFollowerViews {
-    private let concealView = NSVisualEffectView()
-    private let targetView = NSVisualEffectView()
+    private let concealView = ResizeGuideEffectView()
+    private let targetView = ResizeGuideEffectView()
     private let iconView = NSImageView()
     private let concealMask = CAShapeLayer()
     private let targetMask = CAShapeLayer()
-    private let guideColor = NSColor(
-        srgbRed: CGFloat(0x50) / 255,
-        green: CGFloat(0x8D) / 255,
-        blue: CGFloat(0xE5) / 255,
-        alpha: 1
-    )
 
     private var appIcon: NSImage?
 
@@ -384,7 +378,7 @@ private final class VirtualFollowerViews {
     }
 
     private func configure(
-        effectView: NSVisualEffectView,
+        effectView: ResizeGuideEffectView,
         borderWidth: CGFloat,
         cornerRadius: CGFloat
     ) {
@@ -392,8 +386,7 @@ private final class VirtualFollowerViews {
         effectView.material = .hudWindow
         effectView.state = .active
         effectView.wantsLayer = true
-        effectView.layer?.backgroundColor = guideColor.withAlphaComponent(0.20).cgColor
-        effectView.layer?.borderColor = guideColor.withAlphaComponent(0.92).cgColor
+        effectView.refreshGuideColors()
         effectView.layer?.borderWidth = borderWidth
         effectView.layer?.cornerRadius = cornerRadius
         effectView.layer?.masksToBounds = true
@@ -438,5 +431,17 @@ private final class VirtualFollowerViews {
             width: side,
             height: side
         )
+    }
+}
+
+private final class ResizeGuideEffectView: NSVisualEffectView {
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshGuideColors()
+    }
+
+    func refreshGuideColors() {
+        layer?.backgroundColor = layerColor(InterfacePalette.placementGuide.withAlphaComponent(0.20))
+        layer?.borderColor = layerColor(InterfacePalette.placementGuide.withAlphaComponent(0.92))
     }
 }

@@ -80,7 +80,7 @@ struct OperationPreview: View {
                                 SwipeDiagram(progress: t, direction: up ? .up : .right)
                             }
                         } else if scene.input.contains("⌥") {
-                            Text(scene.input).font(.system(size: 17, weight: .medium, design: .rounded))
+                            Text(scene.input).foregroundColor(Color(nsColor: InterfacePalette.primaryText)).font(.system(size: 17, weight: .medium, design: .rounded))
                                 .offset(y: -4 * sin(t * .pi))
                         } else {
                             Image(systemName: scene.input).font(.system(size: 17))
@@ -118,8 +118,8 @@ struct OperationPreview: View {
     }
 
     private func draw(_ ctx: GraphicsContext, _ size: CGSize, _ t: CGFloat) {
-        let blue = Color(red: 0.18, green: 0.43, blue: 0.76)
-        let teal = Color(red: 0.13, green: 0.56, blue: 0.52)
+        let blue = Color(nsColor: InterfacePalette.previewBlue)
+        let teal = Color(nsColor: InterfacePalette.previewTeal)
         let small = CGRect(x: 0.26, y: 0.22, width: 0.47, height: 0.61)
         let left = CGRect(x: 0.03, y: 0.07, width: 0.46, height: 0.86)
         let right = left.offsetBy(dx: 0.48, dy: 0)
@@ -226,7 +226,7 @@ struct OperationPreview: View {
             tile(full,teal)
             if t > 0.3 {
                 tile(small,blue)
-                ctx.draw(Text("?").foregroundColor(.white),at:CGPoint(x:size.width*0.55,y:size.height*0.55))
+                ctx.draw(Text("?").foregroundColor(Color(nsColor: InterfacePalette.primaryText)),at:CGPoint(x:size.width*0.55,y:size.height*0.55))
             }
         case .cache:
             for i in 0..<Int(1+4*t) {
@@ -235,7 +235,7 @@ struct OperationPreview: View {
         case .delay:
             tile(left,blue); tile(right,teal.opacity(0.25))
             ctx.draw(Image(systemName:"clock"),at:CGPoint(x:size.width*0.48,y:size.height/2))
-            ctx.fill(Path(rect(CGRect(x:0.18,y:0.78,width:0.26*t,height:0.06))),with:.color(.white))
+            ctx.fill(Path(rect(CGRect(x:0.18,y:0.78,width:0.26*t,height:0.06))),with:.color(.primary))
         }
     }
 }

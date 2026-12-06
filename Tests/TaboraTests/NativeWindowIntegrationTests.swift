@@ -369,6 +369,9 @@ final class NativeWindowIntegrationTests: XCTestCase {
             let deadline = Date().addingTimeInterval(0.75)
             while Date() < deadline {
                 if let event = NSApp.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
+                    // The row was selected explicitly above. A real pointer resting
+                    // over a different row must not select it during this focus test.
+                    if event.type == .mouseEntered || event.type == .mouseExited { continue }
                     NSApp.sendEvent(event)
                 }
             }
@@ -389,12 +392,16 @@ final class NativeWindowIntegrationTests: XCTestCase {
         other.makeKeyAndOrderFront(nil)
         check(0)
         XCTAssertTrue(window.isVisible)
+        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         check(1)
         XCTAssertTrue(selected.showsPreview)
         window.miniaturize(nil)
         check(0)
         window.deminiaturize(nil)
+        // Restoring an accessory window need not return keyboard focus to its app.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         check(1)
         XCTAssertTrue(selected.showsPreview)
         window.close()
@@ -898,6 +905,17 @@ final class NativeWindowIntegrationTests: XCTestCase {
         // Never press Finish: no login-item or screen-recording mutation.
     }
 
+    private func assertPatentNoticeFits(in stack: NSStackView, language: AppLanguage) throws {
+        let field = try XCTUnwrap(stack.arrangedSubviews.compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == L10n.text("setup.patents", language: language)
+        })
+        XCTAssertFalse(field.isHiddenOrHasHiddenAncestor)
+        let cell = try XCTUnwrap(field.cell)
+        let available = NSRect(x: 0, y: 0, width: field.bounds.width, height: .greatestFiniteMagnitude)
+        XCTAssertGreaterThanOrEqual(field.bounds.height + 1, cell.cellSize(forBounds: available).height,
+                                    "Patent notice clipped in \(language.rawValue)")
+    }
+
     func testAppInformationNoticeLayoutsDoNotApplySettings() throws {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -913,6 +931,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
                 let content = try XCTUnwrap(window.contentView)
                 content.layoutSubtreeIfNeeded()
                 let stack = try XCTUnwrap(content.subviews.first as? NSStackView)
+                try assertPatentNoticeFits(in: stack, language: language)
                 for view in stack.arrangedSubviews {
                     XCTAssertGreaterThan(view.frame.height, 0)
                     XCTAssertLessThanOrEqual(view.frame.maxY, stack.bounds.height + 1)
@@ -943,6 +962,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
                 content.layoutSubtreeIfNeeded()
                 window.displayIfNeeded()
                 let stack = try XCTUnwrap(content.subviews.first as? NSStackView)
+                if step == 0 { try assertPatentNoticeFits(in: stack, language: language) }
                 for view in stack.arrangedSubviews {
                     XCTAssertGreaterThan(view.frame.height, 0)
                     XCTAssertGreaterThanOrEqual(view.frame.minY, 0)

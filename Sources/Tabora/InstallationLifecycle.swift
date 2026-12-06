@@ -24,7 +24,7 @@ enum InstallationLifecycle {
 /// Independent of the app/build version and language. Bump only when the
 /// privacy/permission or other important information changes, not for layout or translation corrections.
 enum AppInformationNotice {
-    static let currentRevision = "1"
+    static let currentRevision = "2"
     static let viewedRevisionKey = "viewedAppInformationRevision"
 
     static func needsPresentation(domain: String?, defaults: UserDefaults = .standard,
@@ -103,7 +103,7 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             paragraph.lineSpacing = heading ? 1 : 2
             view.attributedStringValue = NSAttributedString(string: text(key), attributes: [
                 .font: NSFont.systemFont(ofSize: heading ? 21 : 13, weight: heading ? .semibold : .regular),
-                .foregroundColor: heading ? NSColor.labelColor : NSColor.secondaryLabelColor,
+                .foregroundColor: heading ? InterfacePalette.primaryText : NSColor.secondaryLabelColor,
                 .paragraphStyle: paragraph
             ])
             view.maximumNumberOfLines = 0
@@ -125,8 +125,12 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
                 label("information.title", heading: true)
                 label("information.notice")
             }
-            for (title, body) in [("setup.privacy_title", "setup.privacy"), ("setup.license_title", "setup.license")] {
-                let heading = NSTextField(labelWithString: text(title))
+            for (title, body) in [
+                ("setup.privacy_title", "setup.privacy"),
+                ("setup.license_title", "setup.license"),
+                ("setup.patents_title", "setup.patents")
+            ] {
+                let heading = NSTextField.primaryLabel(text(title))
                 heading.font = .systemFont(ofSize: 14, weight: .semibold)
                 stack.addArrangedSubview(heading)
                 stack.setCustomSpacing(6, after: heading)
@@ -134,15 +138,15 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             }
         } else {
             label("setup.options", heading: true)
-            label("setup.permissions")
-            let access = NSButton(title: text("menu.open_accessibility"), target: self,
+            label(WindowControlPermissionText.setup.key)
+            let access = NSButton(title: text(WindowControlPermissionText.openSettings.key), target: self,
                                   action: #selector(openAccessibility))
             access.bezelStyle = .rounded
             stack.addArrangedSubview(access)
             stack.setCustomSpacing(24, after: access)
             label("setup.optional")
             for (key, toggle) in [("settings.general.launch_at_login", login), ("settings.general.show_window_previews", previews)] {
-                let title = NSTextField(labelWithString: text(key))
+                let title = NSTextField.primaryLabel(text(key))
                 toggle.controlSize = .small
                 toggle.setAccessibilityLabel(title.stringValue)
                 let row = NSStackView()
@@ -191,9 +195,7 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
         render()
     }
     @objc private func openAccessibility() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
-        }
+        NSWorkspace.shared.open(WindowControlPermissionText.settingsURL)
     }
     @objc private func advance() {
         if presentation != .initialSetup {

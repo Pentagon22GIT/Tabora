@@ -42,6 +42,7 @@
 "menu.check_updates" = "更新を確認…";
 "menu.settings" = "設定…";
 "menu.open_accessibility" = "アクセシビリティ設定を開く";
+"menu.open_accessibility.device_control" = "デバイスの制御を開く";
 "menu.reset_state" = "状態をリセット";
 "menu.quit" = "Taboraを終了";
 
@@ -218,8 +219,11 @@
 "setup.about" = "Taboraは、pent.が開発するウィンドウ配置アプリです。複雑な初期設定をせずに、すぐに使い始められます。";
 "setup.privacy" = "Taboraは利用状況の収集や追跡を行わず、ウィンドウの情報や画像を外部へ送信しません。配置に必要な処理はこのMacの中で行い、設定と、保存を許可したアプリごとのサイズ制約だけを端末に記録します。画像取得は任意で、取得した画像をファイルとして保存することはありません。";
 "setup.license" = "TaboraはApache License 2.0に基づいて提供されています。この画面はアプリについてのご案内であり、新たな利用条件への同意を求めるものではありません。アプリに与えた権限は、macOSのシステム設定からいつでも変更できます。";
+"setup.patents_title" = "特許に関する開発方針";
+"setup.patents" = "Taboraは日本で有効な特許権を尊重し、ウィンドウ操作の設計にあたって日本の特許を参照しています。";
 "setup.options" = "使い始めるための設定";
 "setup.permissions" = "ウィンドウを移動したりサイズを変更したりするために、システム設定でTaboraのアクセシビリティを許可してください。";
+"setup.permissions.device_control" = "ウィンドウを移動したりサイズを変更したりするために、システム設定でTaboraにデバイスの制御を許可してください。";
 "setup.optional" = "次の2つは、必要に応じて選べます。どちらも、あとからTaboraの「設定」→「一般」で変更できます。画像取得を選ぶと画面収録の許可を確認し、ログイン時の起動を選ぶとmacOSから追加の承認を求められる場合があります。";
 "setup.continue" = "次へ";
 "setup.finish" = "Taboraを使い始める";
@@ -252,6 +256,7 @@
 "settings.ratio.top" = "上：下";
 "settings.gesture.snap" = "8方向スナップ";
 "settings.gesture.unavailable" = "入力イベントを取得できません。Taboraのアクセシビリティ権限を確認してください。";
+"settings.gesture.unavailable.device_control" = "入力イベントを取得できません。システム設定でTaboraにデバイスの制御が許可されているか確認してください。";
 "settings.replace.occupied" = "ウィンドウの置き換え";
 "settings.replace.note" = "最前面のグループで、使用中の枠に別のウィンドウを重ねて配置すると、その枠のウィンドウが入れ替わります。";
 "settings.ratio.disconnected" = "接続中の画面を表示します。取り外した画面の分割率は、再接続時に復元されます。";

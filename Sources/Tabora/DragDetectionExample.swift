@@ -9,7 +9,7 @@ enum DragDetectionExample {
         // Model a 1440 × 900 pt desktop at the same aspect ratio as the canvas.
         let edge = settings.edgeThreshold * size.width / 1440
         let band = settings.cornerBand * size.height / 900
-        let color = Color(red: 80/255, green: 141/255, blue: 229/255)
+        let color = Color(nsColor: InterfacePalette.placementGuide)
         let isDwell = if case .dwell = scene { true } else { false }
         let isCorner = if case .corner = scene { true } else { false }
         func ease(_ a: Double, _ b: Double) -> CGFloat {

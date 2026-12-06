@@ -18,7 +18,7 @@ final class SettingsSwitch: NSStackView {
     }
     var isEnabled: Bool {
         get { control.isEnabled }
-        set { control.isEnabled = newValue; label.textColor = newValue ? .labelColor : .disabledControlTextColor }
+        set { control.isEnabled = newValue; label.textColor = newValue ? InterfacePalette.primaryText : .disabledControlTextColor }
     }
 
     init(title: String, target: AnyObject?, action: Selector?) {
@@ -27,6 +27,7 @@ final class SettingsSwitch: NSStackView {
         orientation = .horizontal
         alignment = .centerY
         spacing = 12
+        label.textColor = InterfacePalette.primaryText
         label.font = .systemFont(ofSize: 13, weight: .medium)
         label.setContentHuggingPriority(.defaultLow, for: .horizontal)
         control.controlSize = .small
@@ -83,9 +84,7 @@ final class SettingsRow: NSStackView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         // Repaint the whole invalidated surface when the active preview changes.
-        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let level: CGFloat = dark ? (showsPreview ? 0.22 : 0.17) : (showsPreview ? 0.950 : 0.976)
-        NSColor(srgbRed: level, green: level + 0.005, blue: level + 0.014, alpha: 1).setFill()
+        (showsPreview ? InterfacePalette.selectedSettingsRow : InterfacePalette.settingsRow).setFill()
         bounds.fill()
         guard drawsDivider else { return }
         let thickness = 1 / (window?.backingScaleFactor ?? 1)

@@ -31,7 +31,7 @@ struct SwipeDiagram: View {
                     }
                 }
             }.frame(width: 84, height: 57)
-            Text("⌥").font(.system(size: 13, weight: .medium))
+            Text("⌥").foregroundColor(Color(nsColor: InterfacePalette.primaryText)).font(.system(size: 13, weight: .medium))
         }
     }
 }

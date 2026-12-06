@@ -3985,7 +3985,7 @@ private final class MissionControlGroupProxyView: NSView {
         }
         guard let queuePosition = spaceMigrationQueuePosition else { return }
 
-        NSColor.black.withAlphaComponent(0.58).setFill()
+        InterfacePalette.scrim.withAlphaComponent(0.58).setFill()
         bounds.fill()
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -4022,12 +4022,12 @@ private final class MissionControlGroupProxyView: NSView {
         )
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: titleFont,
-            .foregroundColor: NSColor.white,
+            .foregroundColor: InterfacePalette.textOnScrim,
             .paragraphStyle: paragraph
         ]
         let subtitleAttributes: [NSAttributedString.Key: Any] = [
             .font: subtitleFont,
-            .foregroundColor: NSColor.white.withAlphaComponent(0.88),
+            .foregroundColor: InterfacePalette.textOnScrim.withAlphaComponent(0.88),
             .paragraphStyle: paragraph
         ]
         let titleSize = title.size(withAttributes: titleAttributes)

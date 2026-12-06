@@ -42,6 +42,7 @@
 "menu.check_updates" = "Check for Updates…";
 "menu.settings" = "Settings…";
 "menu.open_accessibility" = "Open Accessibility Settings";
+"menu.open_accessibility.device_control" = "Open Device Control";
 "menu.reset_state" = "Reset State";
 "menu.quit" = "Quit Tabora";
 
@@ -218,8 +219,11 @@
 "setup.about" = "Tabora, developed by pent., helps you arrange windows without complicated configuration.";
 "setup.privacy" = "Your privacy and choices matter. Tabora does not collect analytics or tracking data, or transmit window information or images. Window arrangement is processed on your Mac. Settings and authorized per-app size constraints are stored locally. Optional preview images stay in memory.";
 "setup.license" = "Tabora is provided under Apache License 2.0. This screen is information about the app, not a request to accept new terms. You can change app permissions at any time in macOS System Settings.";
+"setup.patents_title" = "Patent policy";
+"setup.patents" = "Tabora respects patent rights in force in Japan. We consult Japanese patents when designing window interactions.";
 "setup.options" = "Getting started";
 "setup.permissions" = "Allow Accessibility for Tabora to move and resize windows.";
+"setup.permissions.device_control" = "To move and resize windows, allow Tabora to control your device in System Settings.";
 "setup.optional" = "These options are optional and can be changed in General settings. Screen Recording permission is requested only if you enable previews. macOS may require additional approval for the login item.";
 "setup.continue" = "Continue";
 "setup.finish" = "Start using Tabora";
@@ -252,6 +256,7 @@
 "settings.ratio.top" = "Top : Bottom";
 "settings.gesture.snap" = "Eight-direction snap";
 "settings.gesture.unavailable" = "Input monitoring is unavailable. Check Accessibility access for Tabora.";
+"settings.gesture.unavailable.device_control" = "Input events are unavailable. Check Tabora’s Device Control permission in System Settings.";
 "settings.replace.occupied" = "Replace a window";
 "settings.replace.note" = "Drop a window onto an occupied slot in the frontmost group to replace the window in that slot.";
 "settings.ratio.disconnected" = "Connected displays are shown. Each display retains its proportions when disconnected.";

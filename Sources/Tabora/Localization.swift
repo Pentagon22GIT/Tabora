@@ -76,6 +76,20 @@ private final class LocalizationLanguageState: @unchecked Sendable {
     func set(_ language: AppLanguage) { lock.lock(); defer { lock.unlock() }; value = language }
 }
 
+enum WindowControlPermissionText: String, CaseIterable {
+    case openSettings = "menu.open_accessibility"
+    case setup = "setup.permissions"
+    case gestureUnavailable = "settings.gesture.unavailable"
+
+    static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
+    func key(forOSMajor major: Int) -> String {
+        major >= 27 ? rawValue + ".device_control" : rawValue
+    }
+
+    var key: String { key(forOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion) }
+}
+
 enum L10n {
     private static let languageState = LocalizationLanguageState()
     static var language: AppLanguage {

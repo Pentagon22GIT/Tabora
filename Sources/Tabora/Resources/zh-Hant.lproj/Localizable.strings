@@ -42,6 +42,7 @@
 "menu.check_updates" = "檢查更新項目…";
 "menu.settings" = "設定…";
 "menu.open_accessibility" = "打開輔助使用設定";
+"menu.open_accessibility.device_control" = "打開裝置控制";
 "menu.reset_state" = "重置狀態";
 "menu.quit" = "結束 Tabora";
 
@@ -218,8 +219,11 @@
 "setup.about" = "Tabora 由 pent. 開發，協助您輕鬆排列視窗，無需複雜的初始設定。";
 "setup.privacy" = "我們尊重您的隱私和選擇。Tabora 不收集分析或追蹤資料，也不向外部傳送視窗資訊或影像。視窗排列在本機處理，設定及您允許的 App 尺寸限制儲存在本機。預覽影像為選用功能，僅在記憶體中處理。";
 "setup.license" = "Tabora 依 Apache License 2.0 提供。本頁面僅介紹應用程式，不要求您接受新的使用條件。您可隨時在 macOS 系統設定中變更應用程式權限。";
+"setup.patents_title" = "專利與開發方針";
+"setup.patents" = "Tabora 尊重在日本有效的專利權，並在設計視窗操作方式時參考日本專利。";
 "setup.options" = "開始使用";
 "setup.permissions" = "請允許 Tabora 的輔助使用權限，以移動視窗和調整大小。";
+"setup.permissions.device_control" = "若要移動視窗或調整視窗大小，請在系統設定中允許 Tabora 控制裝置。";
 "setup.optional" = "以下選項皆為選用，可稍後在一般設定中變更。僅在啟用預覽時要求螢幕錄製權限。登入項目可能需要在 macOS 中額外核准。";
 "setup.continue" = "繼續";
 "setup.finish" = "開始使用 Tabora";
@@ -252,6 +256,7 @@
 "settings.ratio.top" = "上 : 下";
 "settings.gesture.snap" = "八向貼齊";
 "settings.gesture.unavailable" = "無法接收輸入事件。請檢查 Tabora 的輔助使用權限。";
+"settings.gesture.unavailable.device_control" = "無法取得輸入事件。請在系統設定中檢查 Tabora 的裝置控制權限。";
 "settings.replace.occupied" = "取代視窗";
 "settings.replace.note" = "將視窗拖放到最前方群組中已使用的位置，即可取代該位置的視窗。";
 "settings.ratio.disconnected" = "顯示已連接的顯示器。重新連接後會還原其分割比例。";

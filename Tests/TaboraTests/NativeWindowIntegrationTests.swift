@@ -289,6 +289,169 @@ final class NativeWindowIntegrationTests: XCTestCase {
         XCTAssertTrue(restored.allSatisfy { $0.isEnabled && $0.state == .on })
     }
 
+    func testAppManagementRowsAndMultipleDeletionInEveryLanguageAndAppearance() throws {
+        _ = NSApplication.shared
+        let originalLanguage = L10n.language
+        defer { L10n.language = originalLanguage }
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap(descendants)
+        }
+        for language in AppLanguage.allCases {
+            L10n.language = language
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: file) }
+            let registry = AppConstraintRegistry(store: ConstraintStore(fileURL: file))
+            let ids = ["Illustrator", "Safari", "Preview"].map {
+                AppConstraintIdentity(kind: .nativeApplication, bundleIdentifier: $0, signingRequirement: $0)
+            }
+            for id in ids { try registry.registerApp(identity: id, displayName: id.bundleIdentifier) }
+            registry.applyExplicitMeasurement([.minWidth: 500], identity: ids[1], displayName: "Safari")
+            _ = registry.observeConfirmedRejection(ConfirmedConstraintRejection(identity: ids[1],
+                displayName: "Safari", bound: .minWidth, acceptedValue: 600,
+                measurementEpsilon: 1, operationGeneration: 1), popupEnabled: true)
+            let controller = SettingsWindowController(constraintRegistry: registry)
+            defer { controller.close() }
+            let window = try XCTUnwrap(controller.window)
+            let root = try XCTUnwrap(window.contentView)
+            let table = try XCTUnwrap(descendants(root).compactMap { $0 as? NSTableView }.first)
+            for row in 0..<table.numberOfRows where table.delegate?.tableView?(table, shouldSelectRow: row) == true {
+                table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+                if descendants(root).contains(where: { ($0 as? NSButton)?.action == NSSelectorFromString("toggleAppDeletion") }) { break }
+            }
+            func button(_ selector: String) throws -> NSButton {
+                try XCTUnwrap(descendants(root).compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString(selector) })
+            }
+            func inclusionSwitches() -> [SettingsSwitch] {
+                descendants(root).compactMap { $0 as? SettingsSwitch }.filter { $0.title == L10n.text("apps.include") }
+            }
+            XCTAssertEqual(inclusionSwitches().map(\.state), [.on, .on, .on])
+            func setInclusion(_ state: NSControl.StateValue) throws {
+                let toggle = try XCTUnwrap(inclusionSwitches().first)
+                toggle.state = state
+                XCTAssertTrue(toggle.control.sendAction(toggle.control.action, to: toggle.control.target))
+                XCTAssertEqual(inclusionSwitches().first?.state, state)
+            }
+            try setInclusion(.off)
+            XCTAssertEqual(registry.record(for: ids[0])?.snapExcluded, true)
+            try setInclusion(.on)
+            XCTAssertNotEqual(registry.record(for: ids[0])?.snapExcluded, true)
+            func capturePreview(_ name: String) throws {
+                guard language == .japanese, let folder = ProcessInfo.processInfo.environment["TABORA_MANAGEMENT_PREVIEW"] else { return }
+                window.orderFrontRegardless()
+                window.displayIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                capture.arguments = ["-xo", "-l", String(window.windowNumber),
+                                     URL(fileURLWithPath: folder).appendingPathComponent(name + ".png").path]
+                try capture.run()
+                capture.waitUntilExit()
+                XCTAssertEqual(capture.terminationStatus, 0)
+            }
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                for selector in ["addManagedApp", "acquireConstraintSizes:", "toggleAppDeletion", "deleteConstraintRecord:"] {
+                    let control = try button(selector)
+                    let rect = control.convert(control.bounds, to: root)
+                    XCTAssertGreaterThan(rect.width, 0)
+                    XCTAssertGreaterThanOrEqual(rect.minX, 206)
+                    XCTAssertLessThanOrEqual(rect.maxX, root.bounds.maxX)
+                    XCTAssertGreaterThanOrEqual(control.bounds.width + 2, control.intrinsicContentSize.width)
+                }
+                try capturePreview(appearance.rawValue)
+            }
+            if language == .japanese {
+                let reviewRow = try XCTUnwrap(descendants(root).compactMap { $0 as? SettingsRow }.first { row in
+                    descendants(row).contains { ($0 as? NSTextField)?.stringValue == "Safari" + L10n.text("settings.constraints.needs_review_suffix") }
+                })
+                let inspect = try XCTUnwrap(descendants(reviewRow).compactMap { $0 as? NSButton }.first {
+                    $0.action == NSSelectorFromString("inspectConstraintRecord:")
+                })
+                var inspected = false
+                DispatchQueue.main.async {
+                    if let content = NSApp.modalWindow?.contentView,
+                       let grid = descendants(content).compactMap({ $0 as? NSGridView }).first {
+                        let status = grid.cell(atColumnIndex: 2, rowIndex: 0).contentView as? NSTextField
+                        XCTAssertEqual(status?.stringValue, L10n.text("apps.review"))
+                        for row in 1..<4 {
+                            XCTAssertEqual((grid.cell(atColumnIndex: 2, rowIndex: row).contentView as? NSTextField)?.stringValue, "")
+                        }
+                        inspected = true
+                    }
+                    NSApp.abortModal()
+                }
+                _ = inspect.sendAction(inspect.action, to: inspect.target)
+                XCTAssertTrue(inspected)
+                XCTAssertEqual(registry.limits(for: ids[1]).minWidth, 500)
+                XCTAssertEqual(registry.record(for: ids[1])?.verificationRequiredBounds, [.minWidth])
+            }
+            try button("toggleAppDeletion").performClick(nil)
+            let confirm = try button("deleteSelectedApps")
+            XCTAssertFalse(confirm.isEnabled)
+            let choose = descendants(root).compactMap { $0 as? NSButton }.filter { $0.action == NSSelectorFromString("selectAppForDeletion:") }
+            XCTAssertEqual(choose.count, 3)
+            for box in choose where box.title != "Safari" { box.performClick(nil) }
+            XCTAssertEqual(confirm.title, L10n.format("apps.delete_count", 2))
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: appearance)
+                root.layoutSubtreeIfNeeded()
+                let footer = confirm.convert(confirm.bounds, to: root)
+                for box in choose {
+                    let row = try XCTUnwrap(box.superview as? SettingsRow)
+                    let frame = row.convert(row.bounds, to: root)
+                    XCTAssertGreaterThanOrEqual(frame.height, 40)
+                    XCTAssertFalse(frame.intersects(footer))
+                    XCTAssertLessThanOrEqual(abs(frame.maxX - footer.maxX), 2)
+                }
+                try capturePreview("removal-" + appearance.rawValue)
+            }
+            confirm.performClick(nil)
+            XCTAssertEqual(registry.records.map(\.identity), [ids[1]])
+        }
+    }
+
+    func testRemovalDialogRoutesCleanupAndAppManagementResetSeparately() throws {
+        _ = NSApplication.shared
+        let controller = SettingsWindowController()
+        defer { controller.close() }
+        var selected: [AppRemovalChoice] = []
+        controller.onRemoval = { selected.append($0) }
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap(descendants)
+        }
+        for choice in [AppRemovalChoice.obsolete, .constraints] {
+            var stage = 0
+            let deadline = Date().addingTimeInterval(3)
+            let driver = Timer(timeInterval: 0.03, repeats: true) { timer in
+                guard let content = NSApp.modalWindow?.contentView else { return }
+                if Date() >= deadline {
+                    timer.invalidate()
+                    NSApp.abortModal()
+                    return
+                }
+                if stage == 0, let popup = descendants(content).compactMap({ $0 as? NSPopUpButton }).first {
+                    XCTAssertEqual(popup.itemTitles, AppRemovalChoice.allCases.map(\.title))
+                    popup.selectItem(at: choice.rawValue)
+                    _ = popup.sendAction(popup.action, to: popup.target)
+                    stage = 1
+                    NSApp.stopModal(withCode: .alertSecondButtonReturn)
+                } else if stage == 1, descendants(content).compactMap({ $0 as? NSButton }).contains(where: {
+                    $0.title == L10n.text(choice == .obsolete ? "cleanup.clean" : "cleanup.confirm")
+                }) {
+                    stage = 2
+                    timer.invalidate()
+                    NSApp.stopModal(withCode: .alertSecondButtonReturn)
+                }
+            }
+            RunLoop.main.add(driver, forMode: .modalPanel)
+            _ = controller.perform(NSSelectorFromString("showRemoval"))
+            driver.invalidate()
+            XCTAssertEqual(stage, 2)
+        }
+        XCTAssertEqual(selected, [.obsolete, .constraints])
+    }
+
     func testShortcutRecordingEndsWhenSettingsLoseKeyboardFocus() throws {
         let controller = SettingsWindowController()
         controller.show()

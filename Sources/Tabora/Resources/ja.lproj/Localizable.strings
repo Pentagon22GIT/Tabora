@@ -49,7 +49,7 @@
 "settings.window.title" = "Tabora 設定";
 "settings.category.general" = "一般";
 "settings.category.commands" = "コマンド設定";
-"settings.category.constraints" = "サイズ制約";
+"settings.category.constraints" = "アプリ管理";
 "settings.category.experimental" = "試験的機能";
 
 "settings.general.launch_at_login" = "ログイン時にTaboraを起動";
@@ -105,14 +105,10 @@
 "settings.commands.clear_all" = "すべてのショートカットを消去";
 "settings.commands.press_key" = "キーを入力…";
 
-"settings.constraints.title" = "アプリ別のサイズ制約";
 "settings.constraints.confirm_new" = "新しいサイズ制約を確認";
-"settings.constraints.note" = "確認済みの制約を、配置と共有リサイズに使用します。";
-"settings.constraints.measure_window" = "ウィンドウを選んでサイズを取得…";
+"settings.constraints.measure_window" = "アプリを選んでサイズ制約を取得…";
 "settings.constraints.empty" = "記録されたアプリはありません。";
 "settings.constraints.needs_review_suffix" = "（要確認）";
-"settings.constraints.pending_suffix" = "（確認待ち）";
-"settings.constraints.allow_recording" = "記録を許可";
 "settings.constraints.measure" = "サイズを取得";
 "settings.constraints.inspect" = "値を確認";
 "settings.constraints.not_measured" = "未取得";
@@ -164,9 +160,9 @@
 "constraints.alert.busy.detail" = "スナップやリサイズなどの操作中はサイズを取得できません。";
 "constraints.alert.values.title" = "%@ の制約値";
 "constraints.alert.values.detail" = "現在保存されている値です。更新は「サイズを取得」から行います。";
-"constraints.alert.delete.title" = "%@ の記録を削除しますか？";
+"constraints.alert.delete.title" = "%@ のサイズ制約を削除しますか？";
 "constraints.permission.title" = "%@ のサイズ制約の可能性を検出しました。";
-"constraints.permission.detail" = "記録を許可し、対象ウィンドウを動かして取得できるすべての最小・最大サイズを取得しますか？対象ウィンドウがグループに属している場合、計測終了時にそのグループを解散します。";
+"constraints.permission.detail" = "対象ウィンドウを動かして取得できるすべての最小・最大サイズを取得しますか？対象ウィンドウがグループに属している場合、計測終了時にそのグループを解散します。";
 "constraints.multiple_apps" = "%d件のアプリ";
 
 "group.title" = "グループ";
@@ -217,7 +213,7 @@
 "setup.title" = "Taboraへようこそ";
 "setup.welcome" = "Taboraをインストールしていただき、ありがとうございます";
 "setup.about" = "Taboraは、pent.が開発するウィンドウ配置アプリです。複雑な初期設定をせずに、すぐに使い始められます。";
-"setup.privacy" = "Taboraは利用状況の収集や追跡を行わず、ウィンドウの情報や画像を外部へ送信しません。配置に必要な処理はこのMacの中で行い、設定と、保存を許可したアプリごとのサイズ制約だけを端末に記録します。画像取得は任意で、取得した画像をファイルとして保存することはありません。";
+"setup.privacy" = "Taboraは利用状況の収集や追跡を行わず、ウィンドウの情報や画像を外部へ送信しません。配置に必要な処理はこのMacの中で行います。設定、登録したアプリの識別情報、サイズ制約、スナップの対象外設定もこのMacに保存します。画像取得は任意で、取得した画像をファイルとして保存することはありません。";
 "setup.license" = "TaboraはApache License 2.0に基づいて提供されています。この画面はアプリについてのご案内であり、新たな利用条件への同意を求めるものではありません。アプリに与えた権限は、macOSのシステム設定からいつでも変更できます。";
 "setup.patents_title" = "特許に関する開発方針";
 "setup.patents" = "Taboraは日本で有効な特許権を尊重し、ウィンドウ操作の設計にあたって日本の特許を参照しています。";
@@ -230,9 +226,9 @@
 "cleanup.title" = "データの削除・アンインストール";
 "cleanup.button" = "削除する項目を選ぶ…";
 "cleanup.settings" = "設定を削除して終了";
-"cleanup.records" = "記録したアプリ別サイズ制約を削除して終了";
+"cleanup.records" = "記録したアプリ管理を削除して終了";
 "cleanup.all" = "全データを削除し、このアプリをゴミ箱へ移動";
-"cleanup.note" = "削除の対象は、いま使っているTaboraのエディションです。アンインストールではログイン項目を解除し、設定とアプリごとのサイズ制約を削除したうえで、本体をゴミ箱に移動します。画像はメモリ上にだけ存在し、終了時に解放されます。macOSが管理する権限や診断記録、手動で書き出したファイル、別の場所にあるTaboraは削除しません。 設定だけを削除する場合も、ログイン時の起動を解除します。制約記録だけの削除では、ログイン設定を変更しません。";
+"cleanup.note" = "削除の対象は、いま使っているTaboraのエディションです。アンインストールではログイン項目を解除し、設定とアプリ管理の記録を削除したうえで、本体をゴミ箱に移動します。画像はメモリ上にだけ存在し、終了時に解放されます。macOSが管理する権限や診断記録、手動で書き出したファイル、別の場所にあるTaboraは削除しません。 設定だけを削除する場合も、ログイン時の起動を解除します。アプリ管理の記録だけの削除では、ログイン設定を変更しません。";
 "cleanup.cancel" = "キャンセル";
 "cleanup.confirm" = "選択した内容を実行して終了";
 "cleanup.error" = "削除を完了できませんでした";
@@ -287,3 +283,15 @@
 
 "settings.gesture.reassign" = "ジェスチャーでグループを再配置";
 "settings.gesture.reassign.note" = "操作中のウィンドウがある枠に向かってスワイプすると、その枠のウィンドウを選び直せます。キャンセルすると元の配置に戻ります。";
+"apps.add" = "アプリを追加…";
+"apps.remove" = "アプリを削除…";
+"apps.sizes" = "サイズ制約";
+"apps.include" = "スナップに含める";
+"apps.remove_registration" = "登録を削除";
+"apps.unavailable" = "このアプリを識別できませんでした。";
+"apps.review" = "要確認";
+"apps.choose_removal" = "登録を削除するアプリを選んでください。選んだアプリのサイズ制約とスナップ対象外設定を削除します。";
+"apps.delete_count" = "%d件の登録を削除";
+"cleanup.obsolete" = "使われなくなった設定をクリーニング";
+"cleanup.obsolete_note" = "過去のバージョンで使われていた廃止済みの設定項目があれば削除します。";
+"cleanup.clean" = "クリーニングする";

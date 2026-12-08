@@ -7,7 +7,7 @@ macOS 26以降のSDKを含むXcodeと、そのコマンドラインツールを�
 open 'build/community/Tabora Community.app'
 ```
 
-Community版は開発機のアーキテクチャ向けにビルドし、アドホック署名します。公式版とBundle IDが異なり、設定・サイズ制約・権限を個別に管理します。ウィンドウ操作を許可するときはCommunity版を選びます。OSごとの設定名と開き方は [README](../README.md#インストール) に記載しています。再ビルド時は未使用の出力先を指定できます。
+Community版は開発機のアーキテクチャ向けにビルドし、アドホック署名します。公式版とBundle IDが異なり、設定・アプリ管理の記録（スナップ除外とサイズ制約）・権限を個別に管理します。ウィンドウ操作を許可するときはCommunity版を選びます。OSごとの設定名と開き方は [README](../README.md#インストール) に記載しています。再ビルド時は未使用の出力先を指定できます。
 
 ```zsh
 TABORA_BUILD_OUTPUT_DIR="$PWD/build/check-2" ./Scripts/build-community.sh

@@ -13,6 +13,8 @@ final class ConstraintStore {
     private let decoder: JSONDecoder
     // Set only after distinguishing first launch from a failed or incompatible read.
     private var canSave = false
+    // Deprecated fields are opaque to the runtime and survive ordinary saves.
+    private var obsoleteValues: [String: [String: Any]] = [:]
     private var unreadableRecords: [Any] = []
 
     init(fileURL: URL? = nil) {
@@ -38,6 +40,7 @@ final class ConstraintStore {
 
     func loadRecords() -> [AppConstraintRecord] {
         canSave = false
+        obsoleteValues.removeAll()
         unreadableRecords.removeAll()
         let data: Data
         do {
@@ -69,6 +72,10 @@ final class ConstraintStore {
                 unreadableRecords.append(raw)
                 return nil
             }
+            if let fields = raw as? [String: Any] {
+                let legacy = fields.filter { ObsoleteSettings.appRecordKeys.contains($0.key) }
+                if !legacy.isEmpty { obsoleteValues[record.identity.storageKey] = legacy }
+            }
             return record
         }
     }
@@ -80,20 +87,50 @@ final class ConstraintStore {
             at: directory,
             withIntermediateDirectories: true
         )
+        let sorted = records.sorted { $0.identity.storageKey < $1.identity.storageKey }
         let envelope = ConstraintStoreEnvelope(
             schemaVersion: Self.schemaVersion,
-            records: records.sorted {
-                $0.identity.storageKey < $1.identity.storageKey
-            }
+            records: sorted
         )
         var data = try encoder.encode(envelope)
-        if !unreadableRecords.isEmpty {
-            var root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
-            guard let encoded = root["records"] as? [Any] else { throw CocoaError(.coderInvalidValue) }
-            root["records"] = encoded + unreadableRecords
+        if !unreadableRecords.isEmpty || !obsoleteValues.isEmpty {
+            guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  var encoded = root["records"] as? [[String: Any]] else { throw CocoaError(.coderInvalidValue) }
+            for (index, record) in sorted.enumerated() {
+                if let legacy = obsoleteValues[record.identity.storageKey] {
+                    encoded[index].merge(legacy) { current, _ in current }
+                }
+            }
+            root["records"] = (encoded as [Any]) + unreadableRecords
             data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
         }
         try data.write(to: fileURL, options: [.atomic])
+        let keys = Set(sorted.map { $0.identity.storageKey })
+        obsoleteValues = obsoleteValues.filter { keys.contains($0.key) }
+    }
+
+    // A nil result means the current document needs no write at all.
+    static func removingObsoleteFields(from data: Data) throws -> Data? {
+        guard var root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["schemaVersion"] as? Int == Self.schemaVersion,
+              var records = root["records"] as? [Any] else { throw CocoaError(.fileReadCorruptFile) }
+        var changed = false
+        for index in records.indices {
+            guard var fields = records[index] as? [String: Any] else { continue }
+            for key in ObsoleteSettings.appRecordKeys where fields.removeValue(forKey: key) != nil { changed = true }
+            records[index] = fields
+        }
+        guard changed else { return nil }
+        root["records"] = records
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    func didCleanObsoleteFields() {
+        obsoleteValues.removeAll()
+        unreadableRecords = unreadableRecords.map { raw in
+            guard let fields = raw as? [String: Any] else { return raw }
+            return fields.filter { !ObsoleteSettings.appRecordKeys.contains($0.key) }
+        }
     }
 
     private static func isValid(_ record: AppConstraintRecord) -> Bool {
@@ -119,6 +156,7 @@ final class AppConstraintRegistry {
 
     private let store: ConstraintStore
     private var recordsByKey: [String: AppConstraintRecord]
+    private(set) var excludedIdentities = Set<AppConstraintIdentity>()
     private(set) var generation: UInt64 = 0
 
     init(store: ConstraintStore) {
@@ -127,6 +165,7 @@ final class AppConstraintRegistry {
             store.loadRecords().map { ($0.identity.storageKey, $0) },
             uniquingKeysWith: { newer, _ in newer }
         )
+        refreshExcludedIdentities()
     }
 
     var records: [AppConstraintRecord] {
@@ -172,62 +211,52 @@ final class AppConstraintRegistry {
         return record
     }
 
-    func setPermission(
-        _ permission: RecordingPermission,
-        for identity: AppConstraintIdentity
-    ) {
-        guard var record = recordsByKey[identity.storageKey] else { return }
-        guard record.recordingPermission != permission else { return }
-        record.recordingPermission = permission
-        if permission == .denied {
-            for bound in AppConstraintBound.allCases {
-                if case .candidate = record.state(for: bound) {
-                    record.bounds[bound] = .unknown
-                    record.candidateConflictBounds.remove(bound)
-                    record.verificationRequiredBounds.remove(bound)
-                }
-            }
-        } else if permission == .allowed {
-            // The candidate already came from confirmed app rejection. This
-            // store transition only promotes that evidence. A controller may
-            // separately run explicit, user-authorized calibration, but the
-            // permission write itself never mutates an external window.
-            // Promote only non-conflicting candidates and keep impossible
-            // ranges inactive.
-            let dimensions: [[AppConstraintBound]] = [
-                [.minWidth, .maxWidth],
-                [.minHeight, .maxHeight]
-            ]
-            for dimension in dimensions {
-                var trial = record
-                var promotable = Set<AppConstraintBound>()
-                for bound in dimension {
-                    guard case .candidate(let candidate) = record.state(for: bound),
-                          !record.candidateConflictBounds.contains(bound),
-                          !record.verificationRequiredBounds.contains(bound) else {
-                        continue
-                    }
-                    trial.bounds[bound] = .known(KnownConstraintValue(
-                        value: CGFloat(candidate.value),
-                        source: .learnedRejection
-                    ))
-                    promotable.insert(bound)
-                }
-                guard !promotable.isEmpty else { continue }
-                guard trial.hasValidKnownRanges else {
-                    record.candidateConflictBounds.formUnion(promotable)
-                    record.verificationRequiredBounds.formUnion(promotable)
-                    continue
-                }
-                record = trial
-                for bound in promotable {
-                    record.candidateConflictBounds.remove(bound)
-                    record.verificationRequiredBounds.remove(bound)
-                }
-            }
-        }
+    func didCleanObsoleteFields() {
+        store.didCleanObsoleteFields()
+    }
+
+    func registerApp(identity: AppConstraintIdentity, displayName: String) throws {
+        guard record(for: identity) == nil else { return }
+        var next = recordsByKey
+        next[identity.storageKey] = AppConstraintRecord(identity: identity, displayName: displayName)
+        try saveManagementChanges(next)
+    }
+
+    func setExcluded(_ excluded: Bool, for identity: AppConstraintIdentity) throws {
+        guard var record = record(for: identity), (record.snapExcluded == true) != excluded else { return }
+        record.snapExcluded = excluded ? true : nil
         record.updatedAt = Date()
-        commit(record)
+        var next = recordsByKey
+        next[identity.storageKey] = record
+        try saveManagementChanges(next)
+    }
+
+    func clearSizes(for identity: AppConstraintIdentity) throws {
+        guard var record = record(for: identity) else { return }
+        record.bounds.removeAll()
+        record.candidateConflictBounds.removeAll()
+        record.verificationRequiredBounds.removeAll()
+        record.updatedAt = Date()
+        var next = recordsByKey
+        next[identity.storageKey] = record
+        try saveManagementChanges(next)
+    }
+
+    func deleteApps(_ identities: Set<AppConstraintIdentity>) throws {
+        var next = recordsByKey
+        for id in identities { next.removeValue(forKey: id.storageKey) }
+        try saveManagementChanges(next)
+    }
+
+    private func saveManagementChanges(_ next: [String: AppConstraintRecord]) throws {
+        try store.saveRecords(Array(next.values))
+        recordsByKey = next
+        refreshExcludedIdentities()
+        generation &+= 1
+    }
+
+    private func refreshExcludedIdentities() {
+        excludedIdentities = Set(recordsByKey.values.compactMap { $0.snapExcluded == true ? $0.identity : nil })
     }
 
     @discardableResult
@@ -290,12 +319,6 @@ final class AppConstraintRegistry {
         commit(record)
     }
 
-    func deleteRecord(identity: AppConstraintIdentity) {
-        recordsByKey.removeValue(forKey: identity.storageKey)
-        generation &+= 1
-        persist()
-    }
-
     func updateDormant(
         _ dormant: Bool,
         identity: AppConstraintIdentity
@@ -347,39 +370,30 @@ final class AppConstraintRegistry {
             return .contradiction
 
         case .unknown:
-            switch record.recordingPermission {
-            case .allowed:
-                var trial = record
-                trial.bounds[bound] = .known(KnownConstraintValue(
-                    value: accepted,
-                    source: .learnedRejection
-                ))
-                guard trial.hasValidKnownRanges else {
-                    // A newly discovered opposite bound can contradict an
-                    // older known value. Keep the fresh evidence inactive
-                    // instead of persisting an impossible active range.
-                    record.bounds[bound] = .candidate(ConstraintCandidate(
-                        value: accepted
-                    ))
-                    record.candidateConflictBounds.insert(bound)
-                    record.verificationRequiredBounds.insert(bound)
-                    record.updatedAt = Date()
-                    commit(record)
-                    return .conflict
+            record.bounds[bound] = .candidate(ConstraintCandidate(value: accepted))
+            let opposite: AppConstraintBound
+            switch bound {
+            case .minWidth: opposite = .maxWidth
+            case .maxWidth: opposite = .minWidth
+            case .minHeight: opposite = .maxHeight
+            case .maxHeight: opposite = .minHeight
+            }
+            let peer = record.state(for: opposite)
+            if let limit = peer.knownValue ?? peer.candidateValue,
+               bound.isMinimum ? accepted > limit : accepted < limit {
+                record.candidateConflictBounds.insert(bound)
+                record.verificationRequiredBounds.insert(bound)
+                if case .candidate = peer {
+                    record.candidateConflictBounds.insert(opposite)
+                    record.verificationRequiredBounds.insert(opposite)
                 }
-                trial.updatedAt = Date()
-                commit(trial)
-                return .learnedKnown
-            case .denied:
-                return .ignored
-            case .undecided:
-                record.bounds[bound] = .candidate(ConstraintCandidate(
-                    value: accepted
-                ))
                 record.updatedAt = Date()
                 commit(record)
-                return popupEnabled ? .requestPermission : .pendingCandidate
+                return .conflict
             }
+            record.updatedAt = Date()
+            commit(record)
+            return popupEnabled ? .requestMeasurement : .pendingCandidate
 
         case .candidate(var candidate):
             let candidateValue = CGFloat(candidate.value)
@@ -390,8 +404,12 @@ final class AppConstraintRegistry {
                     ? max(candidateValue, accepted)
                     : min(candidateValue, accepted))
                 record.bounds[bound] = .candidate(candidate)
-                if record.recordingPermission == .allowed,
-                   candidate.observations >= 2 {
+                if record.candidateConflictBounds.contains(bound) || record.verificationRequiredBounds.contains(bound) {
+                    record.updatedAt = Date()
+                    commit(record)
+                    return .conflict
+                }
+                if candidate.observations >= 2 {
                     var trial = record
                     trial.bounds[bound] = .known(KnownConstraintValue(
                         value: CGFloat(candidate.value),
@@ -409,9 +427,7 @@ final class AppConstraintRegistry {
                 }
                 record.updatedAt = Date()
                 commit(record)
-                return record.recordingPermission == .undecided && popupEnabled
-                    ? .requestPermission
-                    : .pendingCandidate
+                return record.candidateConflictBounds.contains(bound) ? .conflict : .pendingCandidate
             }
 
             record.candidateConflictBounds.insert(bound)

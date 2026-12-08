@@ -14,7 +14,7 @@ final class AppConstraintTests: XCTestCase {
     private func registry(_ suffix: String = UUID().uuidString) -> AppConstraintRegistry {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaboraConstraintTests-\(suffix)", isDirectory: true)
-        try? FileManager.default.removeItem(at: directory)
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
         return AppConstraintRegistry(store: ConstraintStore(
             fileURL: directory.appendingPathComponent("constraints.json")
         ))
@@ -77,44 +77,31 @@ final class AppConstraintTests: XCTestCase {
         )
     }
 
-    func testOperationLocalPermissionPromptDoesNotBypassUserChoice() {
+    func testOperationLocalMeasurementPromptRequiresEvidenceAndGlobalOptIn() {
         XCTAssertTrue(
-            ConstraintPermissionPromptPolicy
+            ConstraintMeasurementPromptPolicy
                 .shouldRequestFromOperationLocalEvidence(
                     hasAttributableBounds: true,
-                    currentPermission: nil,
                     popupEnabled: true
                 )
         )
-        for permission in [RecordingPermission.allowed, .denied] {
-            XCTAssertFalse(
-                ConstraintPermissionPromptPolicy
-                    .shouldRequestFromOperationLocalEvidence(
-                        hasAttributableBounds: true,
-                        currentPermission: permission,
-                        popupEnabled: true
-                    )
-            )
-        }
         XCTAssertFalse(
-            ConstraintPermissionPromptPolicy
+            ConstraintMeasurementPromptPolicy
                 .shouldRequestFromOperationLocalEvidence(
                     hasAttributableBounds: false,
-                    currentPermission: nil,
                     popupEnabled: true
                 )
         )
         XCTAssertFalse(
-            ConstraintPermissionPromptPolicy
+            ConstraintMeasurementPromptPolicy
                 .shouldRequestFromOperationLocalEvidence(
                     hasAttributableBounds: true,
-                    currentPermission: nil,
                     popupEnabled: false
                 )
         )
     }
 
-    func testConstraintStoreRoundTripsPermissionKnownAndDormantState() {
+    func testConstraintStoreRoundTripsExclusionKnownAndDormantState() throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("TaboraConstraintRoundTrip-\(UUID().uuidString)", isDirectory: true)
         let fileURL = directory.appendingPathComponent("constraints.json")
@@ -122,7 +109,7 @@ final class AppConstraintTests: XCTestCase {
         let identity = identity("roundtrip")
         let first = AppConstraintRegistry(store: ConstraintStore(fileURL: fileURL))
         _ = first.ensureRecord(identity: identity, displayName: "Round Trip")
-        first.setPermission(.allowed, for: identity)
+        try first.setExcluded(true, for: identity)
         XCTAssertTrue(first.setKnownValue(
             500,
             for: .minWidth,
@@ -133,7 +120,7 @@ final class AppConstraintTests: XCTestCase {
 
         let second = AppConstraintRegistry(store: ConstraintStore(fileURL: fileURL))
         let record = second.record(for: identity)
-        XCTAssertEqual(record?.recordingPermission, .allowed)
+        XCTAssertEqual(record?.snapExcluded, true)
         XCTAssertEqual(record?.knownValue(for: .minWidth) ?? -1, 500, accuracy: 0.001)
         XCTAssertEqual(record?.dormant, true)
     }
@@ -227,39 +214,28 @@ final class AppConstraintTests: XCTestCase {
         XCTAssertNil(registry.limits(for: identity).minWidth)
     }
 
-    func testDeniedPermissionDoesNotPersistFutureRuntimeCandidate() {
+    func testRegistrationPreservesCandidatesMeasurementsAndExclusion() throws {
         let registry = registry()
-        let identity = identity()
-        _ = registry.ensureRecord(identity: identity, displayName: "Test App")
-        registry.setPermission(.denied, for: identity)
-
-        XCTAssertEqual(
-            registry.observeConfirmedRejection(
-                rejection(identity: identity, bound: .minHeight, accepted: 375),
-                popupEnabled: true
-            ),
-            .ignored
-        )
-        XCTAssertEqual(
-            registry.record(for: identity)?.state(for: .minHeight),
-            .unknown
-        )
-    }
-
-    func testAllowedPermissionLearnsOnlyUnknownBound() {
-        let registry = registry()
-        let identity = identity()
-        _ = registry.ensureRecord(identity: identity, displayName: "Test App")
-        registry.setPermission(.allowed, for: identity)
-
-        XCTAssertEqual(
-            registry.observeConfirmedRejection(
-                rejection(identity: identity, bound: .minWidth, accepted: 500),
-                popupEnabled: true
-            ),
-            .learnedKnown
-        )
-        XCTAssertEqual(registry.limits(for: identity).minWidth ?? -1, 500, accuracy: 0.001)
+        let id = identity()
+        try registry.registerApp(identity: id, displayName: "App")
+        XCTAssertEqual(registry.limits(for: id), .unknown)
+        _ = registry.observeConfirmedRejection(rejection(identity: id, bound: .minWidth, accepted: 500), popupEnabled: false)
+        try registry.setExcluded(true, for: id)
+        registry.applyExplicitMeasurement([.minHeight: 200], identity: id, displayName: "App")
+        let saved = registry.record(for: id)
+        try registry.registerApp(identity: id, displayName: "App")
+        XCTAssertEqual(registry.record(for: id), saved)
+        XCTAssertNil(registry.limits(for: id).minWidth)
+        XCTAssertEqual(registry.limits(for: id).minHeight, 200)
+        try registry.clearSizes(for: id)
+        XCTAssertEqual(registry.limits(for: id), .unknown)
+        XCTAssertEqual(registry.record(for: id)?.state(for: .minWidth), .unknown)
+        XCTAssertEqual(registry.record(for: id)?.snapExcluded, true)
+        let other = identity("other")
+        let keep = identity("keep")
+        for app in [other, keep] { try registry.registerApp(identity: app, displayName: "Other") }
+        try registry.deleteApps([id, other])
+        XCTAssertEqual(registry.records.map(\.identity), [keep])
     }
 
     func testAuthorizedExplicitMeasurementStoresOrthogonalBoundsTogether() {
@@ -271,9 +247,8 @@ final class AppConstraintTests: XCTestCase {
                 rejection(identity: identity, bound: .minWidth, accepted: 640),
                 popupEnabled: true
             ),
-            .requestPermission
+            .requestMeasurement
         )
-        registry.setPermission(.allowed, for: identity)
 
         let applied = registry.applyExplicitMeasurement(
             [
@@ -339,88 +314,51 @@ final class AppConstraintTests: XCTestCase {
         XCTAssertNil(registry.limits(for: identity).maxWidth)
     }
 
-    func testPermissionAllowPromotesPendingConfirmedCandidate() {
-        let registry = registry()
-        let identity = identity()
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .minWidth, accepted: 800),
-            popupEnabled: false
-        )
-
-        registry.setPermission(.allowed, for: identity)
-
-        XCTAssertEqual(
-            registry.limits(for: identity).minWidth ?? -1,
-            800,
-            accuracy: 0.001
-        )
-        if case .known(let known) = registry.record(for: identity)?.state(for: .minWidth) {
-            XCTAssertEqual(known.source, .learnedRejection)
-        } else {
-            XCTFail("Permission must activate the already-confirmed candidate")
+    func testLegacyPermissionIsOpaqueAndCleanupRemovesOnlyListedFields() throws {
+        let home = URL(fileURLWithPath: "/private/tmp").appendingPathComponent(UUID().uuidString)
+        let domain = "dev.pent.Tabora.community"
+        let url = home.appendingPathComponent("Library/Application Support/Tabora/\(domain)/constraints-v1.json")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func raw() throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
         }
+        let registry = AppConstraintRegistry(store: ConstraintStore(fileURL: url))
+        let apps = ["allowed", "denied", "undecided"].map { identity($0) }
+        for app in apps {
+            registry.applyExplicitMeasurement([.minWidth: 640], identity: app, displayName: app.bundleIdentifier)
+        }
+        var root = try raw()
+        var rows = try XCTUnwrap(root["records"] as? [[String: Any]])
+        for index in rows.indices { rows[index]["recordingPermission"] = ["allowed", "denied", "undecided"][index] }
+        rows.append(["invalid": true, "recordingPermission": NSNull()])
+        root["records"] = rows
+        try JSONSerialization.data(withJSONObject: root).write(to: url)
+        let reloaded = AppConstraintRegistry(store: ConstraintStore(fileURL: url))
+        for app in apps {
+            XCTAssertNil(reloaded.record(for: app)?.snapExcluded)
+            XCTAssertEqual(reloaded.limits(for: app).minWidth, 640)
+        }
+        try reloaded.setExcluded(true, for: apps[0])
+        let before = try raw()
+        let beforeRows = try XCTUnwrap(before["records"] as? [[String: Any]])
+        XCTAssertEqual(beforeRows.filter { $0.keys.contains("recordingPermission") }.count, 4)
+        try AppRemoval.cleanObsoleteAppSettings(home: home, domain: domain)
+        reloaded.didCleanObsoleteFields()
+        var expected = before
+        expected["records"] = beforeRows.map { $0.filter { $0.key != "recordingPermission" } }
+        XCTAssertTrue(NSDictionary(dictionary: try raw()).isEqual(to: expected))
+        let cleaned = try Data(contentsOf: url)
+        try AppRemoval.cleanObsoleteAppSettings(home: home, domain: domain)
+        reloaded.didCleanObsoleteFields()
+        XCTAssertEqual(try Data(contentsOf: url), cleaned)
+        try reloaded.setExcluded(false, for: apps[0])
+        XCTAssertFalse(try XCTUnwrap(raw()["records"] as? [[String: Any]]).contains { $0.keys.contains("recordingPermission") })
     }
 
-    func testPermissionAllowPromotesIndependentPendingDimensions() {
-        let registry = registry()
-        let identity = identity()
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .minWidth, accepted: 640),
-            popupEnabled: false
-        )
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .minHeight, accepted: 480),
-            popupEnabled: false
-        )
-
-        registry.setPermission(.allowed, for: identity)
-
-        XCTAssertEqual(registry.limits(for: identity).minWidth ?? -1, 640, accuracy: 0.001)
-        XCTAssertEqual(registry.limits(for: identity).minHeight ?? -1, 480, accuracy: 0.001)
-    }
-
-    func testPermissionAllowDoesNotActivateConflictingCandidateRange() {
-        let registry = registry()
-        let identity = identity()
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .minWidth, accepted: 800),
-            popupEnabled: false
-        )
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .maxWidth, accepted: 700),
-            popupEnabled: false
-        )
-
-        registry.setPermission(.allowed, for: identity)
-
-        XCTAssertNil(registry.limits(for: identity).minWidth)
-        XCTAssertNil(registry.limits(for: identity).maxWidth)
-        XCTAssertEqual(registry.record(for: identity)?.candidateConflict, true)
-        XCTAssertEqual(registry.record(for: identity)?.needsVerification, true)
-    }
-
-    func testDeniedPermissionClearsPendingCandidate() {
-        let registry = registry()
-        let identity = identity()
-        _ = registry.observeConfirmedRejection(
-            rejection(identity: identity, bound: .minWidth, accepted: 640),
-            popupEnabled: false
-        )
-
-        registry.setPermission(.denied, for: identity)
-
-        XCTAssertEqual(
-            registry.record(for: identity)?.state(for: .minWidth),
-            .unknown
-        )
-        XCTAssertNil(registry.limits(for: identity).minWidth)
-    }
-
-    func testAllowedLearningKeepsCrossBoundConflictInactive() {
+    func testLearningKeepsCrossBoundConflictInactive() {
         let registry = registry()
         let identity = identity()
         _ = registry.ensureRecord(identity: identity, displayName: "Test App")
-        registry.setPermission(.allowed, for: identity)
         XCTAssertTrue(registry.setKnownValue(
             700,
             for: .maxWidth,
@@ -428,6 +366,7 @@ final class AppConstraintTests: XCTestCase {
             source: .explicitMeasurement
         ))
 
+        _ = registry.observeConfirmedRejection(rejection(identity: identity, bound: .minWidth, accepted: 800), popupEnabled: false)
         XCTAssertEqual(
             registry.observeConfirmedRejection(
                 rejection(identity: identity, bound: .minWidth, accepted: 800),
@@ -481,11 +420,8 @@ final class AppConstraintTests: XCTestCase {
             rejection(identity: identity, bound: .minWidth, accepted: 501, epsilon: 2),
             popupEnabled: false
         )
-        guard case .candidate(let candidate) = registry.record(for: identity)?.state(for: .minWidth) else {
-            return XCTFail("Expected candidate")
-        }
-        XCTAssertEqual(candidate.value, 501, accuracy: 0.001)
-        XCTAssertEqual(candidate.observations, 2)
+        XCTAssertEqual(registry.limits(for: identity).minWidth, 501)
+
     }
 
     func testConstraintProbeRejectsUnknownAndOrthogonalAmbiguity() {

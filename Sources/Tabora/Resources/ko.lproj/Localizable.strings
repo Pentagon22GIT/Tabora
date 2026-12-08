@@ -49,7 +49,7 @@
 "settings.window.title" = "Tabora 설정";
 "settings.category.general" = "일반";
 "settings.category.commands" = "단축키 설정";
-"settings.category.constraints" = "크기 제한";
+"settings.category.constraints" = "앱 관리";
 "settings.category.experimental" = "실험적 기능";
 
 "settings.general.launch_at_login" = "로그인 시 Tabora 열기";
@@ -105,14 +105,10 @@
 "settings.commands.clear_all" = "모든 단축키 지우기";
 "settings.commands.press_key" = "단축키 입력…";
 
-"settings.constraints.title" = "앱별 크기 제한";
 "settings.constraints.confirm_new" = "새 크기 제한을 기록하기 전에 확인";
-"settings.constraints.note" = "확인된 제한은 윈도우 배치와 연결 크기 조절에 사용됩니다.";
-"settings.constraints.measure_window" = "윈도우를 선택하여 크기 측정…";
+"settings.constraints.measure_window" = "앱을 선택하여 크기 제한 측정…";
 "settings.constraints.empty" = "기록된 앱이 없습니다.";
 "settings.constraints.needs_review_suffix" = " (확인 필요)";
-"settings.constraints.pending_suffix" = " (확인 대기 중)";
-"settings.constraints.allow_recording" = "기록 허용";
 "settings.constraints.measure" = "크기 측정";
 "settings.constraints.inspect" = "값 보기";
 "settings.constraints.not_measured" = "측정 안 됨";
@@ -164,9 +160,9 @@
 "constraints.alert.busy.detail" = "스냅이나 크기 조절 등의 작업 중에는 크기를 측정할 수 없습니다.";
 "constraints.alert.values.title" = "%@의 크기 제한";
 "constraints.alert.values.detail" = "현재 저장된 값입니다. 값을 업데이트하려면 ‘크기 측정’을 선택하십시오.";
-"constraints.alert.delete.title" = "%@의 기록을 삭제하겠습니까?";
+"constraints.alert.delete.title" = "%@의 크기 제한을 삭제하겠습니까?";
 "constraints.permission.title" = "%@의 크기 제한 가능성을 감지했습니다";
-"constraints.permission.detail" = "기록을 허용하고 대상 윈도우를 이동하여 측정 가능한 모든 최소 및 최대 크기를 측정하겠습니까? 대상 윈도우가 그룹에 속해 있으면 측정이 끝날 때 해당 그룹이 해제됩니다.";
+"constraints.permission.detail" = "대상 윈도우를 이동하여 측정 가능한 모든 최소 및 최대 크기를 측정하겠습니까? 대상 윈도우가 그룹에 속해 있으면 측정이 끝날 때 해당 그룹이 해제됩니다.";
 "constraints.multiple_apps" = "앱 %d개";
 
 "group.title" = "그룹";
@@ -217,7 +213,7 @@
 "setup.title" = "Tabora에 오신 것을 환영합니다";
 "setup.welcome" = "Tabora를 설치해 주셔서 감사합니다.";
 "setup.about" = "pent.가 개발한 Tabora는 복잡한 초기 설정 없이 창을 배치할 수 있는 앱입니다.";
-"setup.privacy" = "사용자의 개인정보와 선택을 존중합니다. Tabora는 분석·추적 정보를 수집하거나 창 정보와 이미지를 외부로 전송하지 않습니다. 창 배치는 Mac 안에서 처리하며 설정과 허용한 앱별 크기 제약만 로컬에 저장합니다. 선택적인 미리보기 이미지는 메모리에서만 처리합니다.";
+"setup.privacy" = "사용자의 개인정보와 선택을 존중합니다. Tabora는 분석·추적 정보를 수집하거나 창 정보와 이미지를 외부로 전송하지 않습니다. 창 배치는 Mac에서 처리합니다. 설정, 등록한 앱의 식별 정보, 크기 제약 및 스냅 제외 설정도 이 Mac에 저장합니다. 선택적인 미리보기 이미지는 메모리에서만 처리합니다.";
 "setup.license" = "Tabora는 Apache License 2.0에 따라 제공됩니다. 이 화면은 앱에 대한 안내이며 새로운 이용 조건에 대한 동의를 요구하지 않습니다. 앱 권한은 macOS 시스템 설정에서 언제든지 변경할 수 있습니다.";
 "setup.patents_title" = "특허에 관한 개발 방침";
 "setup.patents" = "Tabora는 일본에서 유효한 특허권을 존중하며, 창 조작 방식을 설계할 때 일본 특허를 참고합니다.";
@@ -230,9 +226,9 @@
 "cleanup.title" = "데이터 삭제 및 제거";
 "cleanup.button" = "삭제할 항목 선택…";
 "cleanup.settings" = "설정 삭제 후 종료";
-"cleanup.records" = "앱별 크기 제약 삭제 후 종료";
+"cleanup.records" = "앱 관리 기록을 삭제하고 종료";
 "cleanup.all" = "모든 데이터 삭제 및 이 앱을 휴지통으로 이동";
-"cleanup.note" = "현재 Tabora 에디션만 대상입니다. 이미지 캐시는 종료 시 해제됩니다. 전체 제거는 로그인 항목, 설정, 앱별 제약을 삭제하고 앱을 휴지통으로 옮깁니다. OS 권한 및 진단 기록, 수동으로 내보낸 파일과 다른 복사본은 변경하지 않습니다. 설정만 삭제할 때도 로그인 시 자동 실행을 해제합니다. 크기 제한 기록만 삭제하면 로그인 설정은 변경되지 않습니다.";
+"cleanup.note" = "현재 Tabora 에디션만 대상입니다. 이미지 캐시는 종료 시 해제됩니다. 전체 제거는 로그인 항목, 설정, 앱 관리 기록을 삭제하고 앱을 휴지통으로 옮깁니다. OS 권한 및 진단 기록, 수동으로 내보낸 파일과 다른 복사본은 변경하지 않습니다. 설정만 삭제할 때도 로그인 시 자동 실행을 해제합니다. 앱 관리 기록만 삭제하면 로그인 설정은 변경되지 않습니다.";
 "cleanup.cancel" = "취소";
 "cleanup.confirm" = "확인 후 종료";
 "cleanup.error" = "삭제를 완료하지 못했습니다";
@@ -287,3 +283,15 @@
 
 "settings.gesture.reassign" = "제스처로 그룹 재배치";
 "settings.gesture.reassign.note" = "현재 창의 영역을 향해 쓸어넘겨 그 자리에 놓을 창을 다시 선택합니다. 취소하면 원래 배치가 유지됩니다.";
+"apps.add" = "앱 추가…";
+"apps.remove" = "앱 삭제…";
+"apps.sizes" = "크기 제한";
+"apps.include" = "스냅에 포함";
+"apps.remove_registration" = "등록 삭제";
+"apps.unavailable" = "이 앱을 식별할 수 없습니다.";
+"apps.review" = "확인 필요";
+"apps.choose_removal" = "등록을 삭제할 앱을 선택하세요. 선택한 앱의 크기 제한과 스냅 제외 설정이 삭제됩니다.";
+"apps.delete_count" = "선택한 등록 %d개 삭제";
+"cleanup.obsolete" = "사용하지 않는 설정 정리";
+"cleanup.obsolete_note" = "이전 버전에서 저장한 설정 중 더 이상 사용하지 않는 항목을 삭제합니다.";
+"cleanup.clean" = "정리";

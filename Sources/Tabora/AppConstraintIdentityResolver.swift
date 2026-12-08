@@ -14,16 +14,20 @@ final class AppConstraintIdentityResolver {
     // evidence than a transient LaunchServices lookup failure.
     private var lastObservedBundleURLByStorageKey: [String: URL] = [:]
     func resolve(_ window: ManagedWindow) -> (identity: AppConstraintIdentity, displayName: String)? {
-        guard let application = NSRunningApplication(
-            processIdentifier: window.pid
-        ), !application.isTerminated,
-           let bundleIdentifier = application.bundleIdentifier,
-           !bundleIdentifier.isEmpty
-        else { return nil }
+        guard let app = NSRunningApplication(processIdentifier: window.pid) else { return nil }
+        return resolve(app)
+    }
 
-        let displayName = application.localizedName ?? bundleIdentifier
-        if let bundleURL = application.bundleURL,
-           let webAppID = chromeWebAppID(bundleURL: bundleURL) {
+    func resolve(_ app: NSRunningApplication) -> (identity: AppConstraintIdentity, displayName: String)? {
+        guard !app.isTerminated, let url = app.bundleURL else { return nil }
+        return resolve(bundleURL: url, name: app.localizedName)
+    }
+
+    func resolve(bundleURL: URL, name: String? = nil) -> (identity: AppConstraintIdentity, displayName: String)? {
+        guard let bundleIdentifier = Bundle(url: bundleURL)?.bundleIdentifier,
+              !bundleIdentifier.isEmpty else { return nil }
+        let displayName = name ?? FileManager.default.displayName(atPath: bundleURL.path)
+        if let webAppID = chromeWebAppID(bundleURL: bundleURL) {
             let parentBundleIdentifier = chromeParentBundleIdentifier(
                 bundleURL: bundleURL
             ) ?? "com.google.Chrome"
@@ -47,16 +51,14 @@ final class AppConstraintIdentityResolver {
             return (identity, displayName)
         }
 
-        guard let signingRequirement = designatedRequirement(for: application)
+        guard let signingRequirement = designatedRequirement(bundleURL: bundleURL)
         else { return nil }
         let identity = AppConstraintIdentity(
             kind: .nativeApplication,
             bundleIdentifier: bundleIdentifier,
             signingRequirement: signingRequirement
         )
-        if let bundleURL = application.bundleURL {
-            lastObservedBundleURLByStorageKey[identity.storageKey] = bundleURL
-        }
+        lastObservedBundleURLByStorageKey[identity.storageKey] = bundleURL
         return (identity, displayName)
     }
 
@@ -156,12 +158,6 @@ final class AppConstraintIdentityResolver {
         return nil
     }
 
-    private func designatedRequirement(
-        for application: NSRunningApplication
-    ) -> String? {
-        guard let bundleURL = application.bundleURL else { return nil }
-        return designatedRequirement(bundleURL: bundleURL)
-    }
 
     private func designatedRequirement(bundleURL: URL) -> String? {
         var staticCode: SecStaticCode?

@@ -1463,7 +1463,7 @@ extension SnapController {
         var measurementWindowIdentityByApp:
             [AppConstraintIdentity: String] = [:]
         var permissionRequests:
-            [AppConstraintIdentity: ConstraintRecordingPermissionRequest] = [:]
+            [AppConstraintIdentity: ConstraintMeasurementRequest] = [:]
         let measurementEpsilon = SystemGeometryPolicy.measurementEpsilon(
             backingScaleFactor: screen(withDisplayID: session.displayID)?
                 .backingScaleFactor ?? 1
@@ -1600,9 +1600,9 @@ extension SnapController {
                             popupEnabled:
                                 self.settings.constraintRecordingPromptsEnabled
                         )
-                    if disposition == .requestPermission {
+                    if disposition == .requestMeasurement {
                         permissionRequests[rejection.identity] = self
-                            .mergedConstraintPermissionRequest(
+                            .mergedConstraintMeasurementRequest(
                                 existing: permissionRequests[rejection.identity],
                                 identity: rejection.identity,
                                 displayName: rejection.displayName,
@@ -1637,7 +1637,7 @@ extension SnapController {
                         self.resizeHandleOverlay.endInteraction()
                         self.refreshResizeHandles()
                     }
-                    self.presentConstraintRecordingPermissionRequests(
+                    self.presentConstraintMeasurementRequests(
                         permissionRequests
                     )
                     return
@@ -1701,7 +1701,7 @@ extension SnapController {
                         // from the old resize generation.
                         guard self.interactionGeneration
                                 == session.operationGeneration else { return }
-                        self.presentConstraintRecordingPermissionRequests(
+                        self.presentConstraintMeasurementRequests(
                             permissionRequests
                         )
                     }

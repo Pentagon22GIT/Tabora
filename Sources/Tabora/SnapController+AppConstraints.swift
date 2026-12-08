@@ -1,14 +1,14 @@
 import AppKit
 
 extension SnapController {
-    func mergedConstraintPermissionRequest(
-        existing: ConstraintRecordingPermissionRequest?,
+    func mergedConstraintMeasurementRequest(
+        existing: ConstraintMeasurementRequest?,
         identity: AppConstraintIdentity,
         displayName: String,
         windowStableIdentity: String?
-    ) -> ConstraintRecordingPermissionRequest {
+    ) -> ConstraintMeasurementRequest {
         guard let existing else {
-            return ConstraintRecordingPermissionRequest(
+            return ConstraintMeasurementRequest(
                 identity: identity,
                 displayName: displayName,
                 windowStableIdentity: windowStableIdentity
@@ -16,27 +16,26 @@ extension SnapController {
         }
         guard existing.windowStableIdentity == nil,
               windowStableIdentity != nil else { return existing }
-        return ConstraintRecordingPermissionRequest(
+        return ConstraintMeasurementRequest(
             identity: identity,
             displayName: existing.displayName,
             windowStableIdentity: windowStableIdentity
         )
     }
 
-    func presentConstraintRecordingPermissionRequests(
-        _ requests: [AppConstraintIdentity: ConstraintRecordingPermissionRequest]
+    func presentConstraintMeasurementRequests(
+        _ requests: [AppConstraintIdentity: ConstraintMeasurementRequest]
     ) {
         guard settings.constraintRecordingPromptsEnabled,
               !requests.isEmpty,
               beginConstraintPermissionPrompt() else { return }
-        var measurementRequests: [ConstraintRecordingPermissionRequest] = []
+        var measurementRequests: [ConstraintMeasurementRequest] = []
         for (identity, request) in requests.sorted(by: {
             $0.value.displayName.localizedStandardCompare($1.value.displayName)
                 == .orderedAscending
         }) {
-            let currentPermission = appConstraintRegistry.record(for: identity)?
-                .recordingPermission ?? .undecided
-            guard currentPermission == .undecided else { continue }
+            guard request.windowStableIdentity != nil,
+                  appConstraintRegistry.record(for: identity)?.snapExcluded != true else { continue }
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.messageText = L10n.format(
@@ -46,28 +45,18 @@ extension SnapController {
             alert.informativeText =
                 L10n.text("constraints.permission.detail")
             alert.addButton(withTitle: L10n.text("common.measure"))
-            let denyButton = alert.addButton(withTitle: L10n.text("common.deny"))
-            denyButton.keyEquivalent = "\u{1b}"
+            let cancel = alert.addButton(withTitle: L10n.text("common.cancel"))
+            cancel.keyEquivalent = "\u{1b}"
             let response = alert.runModal()
-            _ = appConstraintRegistry.ensureRecord(
-                identity: identity,
-                displayName: request.displayName
-            )
             if response == .alertFirstButtonReturn {
-                appConstraintRegistry.setPermission(.allowed, for: identity)
-                if request.windowStableIdentity != nil {
-                    measurementRequests.append(request)
-                }
-            } else {
-                appConstraintRegistry.setPermission(.denied, for: identity)
+                measurementRequests.append(request)
             }
         }
         guard !measurementRequests.isEmpty else {
             endConstraintPermissionPrompt()
             return
         }
-        // Keep the permission state—and therefore input/presentation
-        // suppression—owned across the modal-to-measurement handoff. The
+        // Keep input and presentation suppressed during the handoff. The
         // originating snap/resize callback unwinds before this continuation;
         // ending the prompt and beginning measurement then happen in one main
         // turn with no interactive gap and no fixed delay.
@@ -79,7 +68,7 @@ extension SnapController {
     }
 
     private func measureAuthorizedConstraintRequests(
-        _ requests: [ConstraintRecordingPermissionRequest]
+        _ requests: [ConstraintMeasurementRequest]
     ) {
         guard !requests.isEmpty,
               canRefreshPresentationAfterAsyncTransaction else {
@@ -110,7 +99,7 @@ extension SnapController {
     }
 
     private func measureAuthorizedConstraintRequest(
-        _ requests: [ConstraintRecordingPermissionRequest],
+        _ requests: [ConstraintMeasurementRequest],
         at index: Int,
         confirmedValueCount: Int
     ) {

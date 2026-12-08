@@ -18,6 +18,18 @@ final class AppRemovalTests: XCTestCase {
         try Data("fixture".utf8).write(to: file)
         return file
     }
+    func testObsoletePreferenceCleanupUsesPresenceInTheSavedDomain() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(false, forKey: "retiredOff")
+        defaults.set(true, forKey: "retiredOn")
+        defaults.set(false, forKey: "current")
+        try ObsoleteSettings.removePreferences(keys: ["retiredOn", "retiredOff", "absent"], defaults: defaults, domain: suite)
+        let remaining = try XCTUnwrap(defaults.persistentDomain(forName: suite))
+        XCTAssertEqual(Set(remaining.keys), ["current"])
+    }
+
     func testRemovalOnlyTouchesExactEditionRecord() throws {
         let target = try record()
         let other = try record("dev.pent.Tabora")

@@ -180,7 +180,7 @@
 
 ## Release trust
 
-1. Tabora OfficialとCommunity identityは分離し、App Constraintのpermission / known recordもBundle ID別の保存domainへ分ける。
+1. Tabora OfficialとCommunity identityは分離し、アプリ登録、スナップ除外、サイズ制約の記録はエディションのBundle IDごとに保存する。
 2. 公式版は設定した Bundle ID と証明書に結び付けた designated requirement を満たす。
 3. private key、token、password、local secretをpublic repositoryへ入れない。
 4. Tabora certificate fingerprintが明示設定されていない場合、Official build verificationは失敗しなければならない。
@@ -204,4 +204,4 @@
 
 - 更新時の「Taboraのご案内」は利用条件への同意画面ではない。表示履歴を同意記録として扱わず、閉じる操作で通常起動へ進める。案内だけの表示・終了からログイン項目や画面収録の変更を実行しない。
 
-- 設定削除・制約削除・全アンインストールの入口は、対象domainとapplicationURLを実行中のBundleへ束縛する。許可リスト内の別エディションという理由だけでは削除を認可しない。設定削除ではSMAppServiceの自分自身のログイン登録も解除し、解除失敗時には設定消去へ進まない。制約記録だけの削除では登録を変更しない。
+- 設定削除・アプリ管理の全記録削除・全アンインストールの入口は、対象domainとapplicationURLを実行中のBundleへ束縛する。許可リスト内の別エディションという理由だけでは削除を認可しない。設定削除ではSMAppServiceの自分自身のログイン登録も解除し、解除失敗時には設定消去へ進まない。アプリ管理の全記録だけを削除する場合は、ログイン項目の登録を維持する。

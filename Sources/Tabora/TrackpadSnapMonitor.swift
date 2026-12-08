@@ -20,6 +20,7 @@ final class GestureOptionPress {
 final class TrackpadSnapMonitor {
     private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Tabora", category: "GestureSnap")
     var target: (() -> WindowServerSelectionSnapshot?)?
+    var bypassScroll: ((pid_t, CGPoint, Bool) -> Bool)?
     var snap: ((SnapZone, WindowServerSelectionSnapshot, GestureOptionPress) -> Void)?
     private weak var gesturePress: GestureOptionPress?
     private var tap: CFMachPort?
@@ -52,8 +53,12 @@ final class TrackpadSnapMonitor {
                     }
                 } else if type == .scrollWheel,
                           event.flags.contains(.maskAlternate) || monitor.selection != nil || monitor.suppressMomentum,
-                          let scroll = NSEvent(cgEvent: event),
-                          monitor.consume(scroll) { return nil }
+                          let scroll = NSEvent(cgEvent: event) {
+                    let location = event.unflippedLocation
+                    let pid = pid_t(clamping: event.getIntegerValueField(.eventTargetUnixProcessID))
+                    let excluded = monitor.bypassScroll?(pid, location, scroll.phase.contains(.began)) == true
+                    if monitor.consume(scroll, excluded: excluded) { return nil }
+                }
                 return Unmanaged.passUnretained(event)
             }, userInfo: Unmanaged.passUnretained(self).toOpaque()) else { return false }
         guard let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
@@ -85,15 +90,21 @@ final class TrackpadSnapMonitor {
         return zones[(octant + 8) % 8]
     }
 
-    private func consume(_ event: NSEvent) -> Bool {
+    private func consume(_ event: NSEvent, excluded: Bool) -> Bool {
         return consume(precise: event.hasPreciseScrollingDeltas, phase: event.phase,
             momentum: event.momentumPhase, modifiers: event.modifierFlags,
             delta: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY),
-            inverted: event.isDirectionInvertedFromDevice)
+            inverted: event.isDirectionInvertedFromDevice, excluded: excluded)
     }
 
     func consume(precise: Bool, phase: NSEvent.Phase, momentum: NSEvent.Phase,
-                 modifiers: NSEvent.ModifierFlags, delta: CGPoint, inverted: Bool) -> Bool {
+                 modifiers: NSEvent.ModifierFlags, delta: CGPoint, inverted: Bool, excluded: Bool = false) -> Bool {
+        if excluded {
+            selection = nil
+            suppressMomentum = false
+            generation &+= 1
+            return false
+        }
         guard precise else { return false }
         if !momentum.isEmpty {
             let suppress = suppressMomentum

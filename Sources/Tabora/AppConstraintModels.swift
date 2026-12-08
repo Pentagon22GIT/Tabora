@@ -18,11 +18,6 @@ enum AppConstraintBound: String, Codable, CaseIterable, Hashable {
     }
 }
 
-enum RecordingPermission: String, Codable, CaseIterable, Equatable {
-    case undecided
-    case allowed
-    case denied
-}
 
 enum ConstraintKnownSource: String, Codable, Equatable {
     case learnedRejection
@@ -125,7 +120,7 @@ struct AppConstraintIdentity: Codable, Hashable {
 struct AppConstraintRecord: Codable, Equatable {
     let identity: AppConstraintIdentity
     var displayName: String
-    var recordingPermission: RecordingPermission
+    var snapExcluded: Bool?
     var bounds: [AppConstraintBound: ConstraintBoundState]
     var candidateConflictBounds: Set<AppConstraintBound>
     var verificationRequiredBounds: Set<AppConstraintBound>
@@ -135,7 +130,6 @@ struct AppConstraintRecord: Codable, Equatable {
     init(
         identity: AppConstraintIdentity,
         displayName: String,
-        recordingPermission: RecordingPermission = .undecided,
         bounds: [AppConstraintBound: ConstraintBoundState] = [:],
         candidateConflictBounds: Set<AppConstraintBound> = [],
         verificationRequiredBounds: Set<AppConstraintBound> = [],
@@ -144,7 +138,7 @@ struct AppConstraintRecord: Codable, Equatable {
     ) {
         self.identity = identity
         self.displayName = displayName
-        self.recordingPermission = recordingPermission
+        self.snapExcluded = nil
         var normalized = bounds
         for bound in AppConstraintBound.allCases where normalized[bound] == nil {
             normalized[bound] = .unknown
@@ -269,24 +263,19 @@ enum OperationLocalConstraintEvidencePolicy {
     }
 }
 
-struct ConstraintRecordingPermissionRequest {
+struct ConstraintMeasurementRequest {
     let identity: AppConstraintIdentity
     let displayName: String
-    /// Exact window that produced the confirmed rejection. Persistent
-    /// permission remains app-scoped, but an optional explicit calibration
-    /// must never fall through to another window from the same application.
+    /// Optional calibration must target the window that produced the evidence.
     let windowStableIdentity: String?
 }
 
-enum ConstraintPermissionPromptPolicy {
+enum ConstraintMeasurementPromptPolicy {
     static func shouldRequestFromOperationLocalEvidence(
         hasAttributableBounds: Bool,
-        currentPermission: RecordingPermission?,
         popupEnabled: Bool
     ) -> Bool {
-        popupEnabled
-            && hasAttributableBounds
-            && (currentPermission ?? .undecided) == .undecided
+        popupEnabled && hasAttributableBounds
     }
 }
 
@@ -302,7 +291,7 @@ struct ConfirmedConstraintRejection: Equatable {
 enum ConstraintLearningDisposition: Equatable {
     case ignored
     case pendingCandidate
-    case requestPermission
+    case requestMeasurement
     case learnedKnown
     case contradiction
     case conflict

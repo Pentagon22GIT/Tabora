@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 import CoreGraphics
 import CoreText
 import SwiftUI
@@ -104,6 +105,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let heading = NSTextField.primaryLabel("")
     private var categoryViews: [SettingsCategory: NSView] = [:]
     private var categoryContentConstraints: [NSLayoutConstraint] = []
+    var canEditAppManagement: (() -> Bool)?
+    var onAppExclusionsChanged: (() -> Void)?
     var onRemoval: ((AppRemovalChoice) -> Void)?
     private var informationWindow: InitialSetupWindowController?
     private var selectedCategory: SettingsCategory = .general
@@ -162,7 +165,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         target: self,
         action: #selector(clearMissionControlPreviewCache)
     )
-    private let constraintRegistry = AppConstraintRegistry.shared
+    private let constraintRegistry: AppConstraintRegistry
     private let constraintIdentityResolver = AppConstraintIdentityResolver()
     private let constraintWindowService = AXWindowService()
     private lazy var constraintMeasurementEngine = ConstraintMeasurementEngine(
@@ -171,12 +174,18 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private let constraintMeasurementProgressPanel =
         ConstraintMeasurementProgressPanel()
     private let constraintPromptCheckbox = SettingsSwitch(title: L10n.text("settings.constraints.confirm_new"), target: nil, action: nil)
+    private let appManagementHeader = NSStackView()
+    private weak var removalDialog: NSAlert?
+    private var selectingApps = false
+    private var selectedApps = Set<AppConstraintIdentity>()
+    private let confirmAppDeletion = NSButton()
     private let constraintRecordsStack = NSStackView()
     private var constraintIdentitiesByControlID: [String: AppConstraintIdentity] = [:]
     private var constraintMeasurementInProgress = false
     private var constraintMeasurementOperationActive = false
 
-    init() {
+    init(constraintRegistry: AppConstraintRegistry = .shared) {
+        self.constraintRegistry = constraintRegistry
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 880, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
@@ -207,6 +216,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     required init?(coder: NSCoder) { fatalError() }
 
     func windowWillClose(_ notification: Notification) {
+        selectingApps = false
+        selectedApps.removeAll()
         setPreviewActive(false)
         informationWindow?.close()
         finishRecording()
@@ -852,20 +863,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     private func makeTabRecordSettingsView() -> NSView {
         let stack = makeSettingsStack()
-        stack.addArrangedSubview(sectionTitle(L10n.text("settings.constraints.title")))
+        appManagementHeader.orientation = .vertical
+        appManagementHeader.alignment = .leading
+        appManagementHeader.spacing = 8
         constraintPromptCheckbox.target = self
         constraintPromptCheckbox.action = #selector(toggleConstraintRecordingPrompts)
-        stack.addArrangedSubview(constraintPromptCheckbox)
-        let constraintNote = NSTextField(
-            wrappingLabelWithString: L10n.text("settings.constraints.note")
-        )
-        constraintNote.textColor = .secondaryLabelColor
-        constraintNote.maximumNumberOfLines = 0
-        stack.addArrangedSubview(constraintNote)
-        groupRows(from: constraintPromptCheckbox, in: stack)
+        appManagementHeader.addArrangedSubview(constraintPromptCheckbox)
+        groupRows(from: constraintPromptCheckbox, in: appManagementHeader)
 
-        stack.addArrangedSubview(NSButton(title: L10n.text("settings.constraints.measure_window"),
-                                          target: self, action: #selector(acquireConstraintSizes(_:))))
+        let add = NSButton(title: L10n.text("apps.add"), target: self, action: #selector(addManagedApp))
+        let measure = NSButton(title: L10n.text("settings.constraints.measure_window"), target: self,
+                               action: #selector(acquireConstraintSizes(_:)))
+        let remove = NSButton(title: L10n.text("apps.remove"), target: self, action: #selector(toggleAppDeletion))
+        let appActionButtons = NSStackView(views: [add, measure, remove])
+        appActionButtons.alignment = .centerY
+        appManagementHeader.addArrangedSubview(appActionButtons)
+        stack.addArrangedSubview(appManagementHeader)
+        appManagementHeader.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         constraintRecordsStack.orientation = .vertical
         constraintRecordsStack.alignment = .leading
         constraintRecordsStack.spacing = 0
@@ -1151,8 +1165,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         resetScroll: Bool
     ) {
         guard let view = categoryViews[category] else { return }
+        if selectedCategory == .tabRecords, category != .tabRecords {
+            selectingApps = false
+            selectedApps.removeAll()
+        }
         selectedCategory = category
         heading.stringValue = category.title
+        if category == .tabRecords { refreshConstraintRecords() }
         displayPreview(previewItems.firstIndex { $0.anchor.isDescendant(of: view) })
 
         NSLayoutConstraint.deactivate(categoryContentConstraints)
@@ -1363,6 +1382,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         constraintIdentitiesByControlID.removeAll()
 
         let records = constraintRegistry.records
+        if selectedCategory == .tabRecords {
+            heading.stringValue = selectingApps ? L10n.text("apps.remove_registration") : selectedCategory.title
+        }
+        appManagementHeader.isHidden = selectingApps
+        if selectingApps {
+            showAppDeletionChoices(records)
+            return
+        }
         guard !records.isEmpty else {
             let empty = NSTextField(
                 wrappingLabelWithString: L10n.text("settings.constraints.empty")
@@ -1378,28 +1405,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
             let appName = NSTextField.primaryLabel(record.displayName)
             appName.font = .systemFont(ofSize: 13, weight: .semibold)
-            appName.lineBreakMode = .byTruncatingMiddle
             appName.toolTip = record.displayName
             appName.lineBreakMode = .byTruncatingTail
 
-            let hasPending = AppConstraintBound.allCases.contains {
-                if case .candidate = record.state(for: $0) { return true }
-                return false
-            }
-            if hasPending || record.candidateConflict || record.needsVerification {
-                appName.stringValue += (
-                    record.candidateConflict || record.needsVerification
-                        ? L10n.text("settings.constraints.needs_review_suffix")
-                        : L10n.text("settings.constraints.pending_suffix")
-                )
+            if record.candidateConflict || record.needsVerification {
+                appName.stringValue += L10n.text("settings.constraints.needs_review_suffix")
             }
 
-            let permissionButton = SettingsSwitch(title: L10n.text("settings.constraints.allow_recording"),
-                target: self,
-                action: #selector(changeConstraintPermission(_:))
-            )
-            permissionButton.control.identifier = NSUserInterfaceItemIdentifier(controlID)
-            permissionButton.state = record.recordingPermission == .allowed ? .on : .off
+            let inclusion = SettingsSwitch(title: L10n.text("apps.include"),
+                target: self, action: #selector(changeSnapInclusion(_:)))
+            inclusion.control.identifier = NSUserInterfaceItemIdentifier(controlID)
+            inclusion.state = record.snapExcluded == true ? .off : .on
 
             let verifyButton = NSButton(
                 title: L10n.text("settings.constraints.measure"),
@@ -1424,13 +1440,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             deleteButton.identifier = NSUserInterfaceItemIdentifier(controlID)
 
             let buttons = NSStackView(
-                views: [verifyButton, inspectButton, deleteButton]
+                views: [NSTextField.primaryLabel(L10n.text("apps.sizes")), verifyButton, inspectButton, deleteButton]
             )
             buttons.orientation = .horizontal
             buttons.alignment = .centerY
             buttons.spacing = 8
 
-            for control in [appName, permissionButton, buttons] as [NSView] {
+            for control in [appName, inclusion, buttons] as [NSView] {
                 constraintRecordsStack.addArrangedSubview(control)
             }
             groupRows(from: appName, in: constraintRecordsStack)
@@ -1481,13 +1497,128 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         settings.constraintRecordingPromptsEnabled = constraintPromptCheckbox.state == .on
     }
 
-    @objc private func changeConstraintPermission(_ sender: NSSwitch) {
-        guard let identity = constraintIdentity(for: sender) else { return }
-        constraintRegistry.setPermission(
-            sender.state == .on ? .allowed : .denied,
-            for: identity
-        )
+    private func editAppManagement(_ edit: () throws -> Void) {
+        guard !constraintMeasurementOperationActive, canEditAppManagement?() != false else {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("constraints.alert.busy.title")
+            alert.runModal()
+            refreshConstraintRecords()
+            return
+        }
+        do { try edit() } catch { NSAlert(error: error).runModal() }
         refreshConstraintRecords()
+    }
+
+    @objc private func changeSnapInclusion(_ sender: NSSwitch) {
+        guard let identity = constraintIdentity(for: sender) else { return }
+        editAppManagement {
+            try constraintRegistry.setExcluded(sender.state == .off, for: identity)
+            onAppExclusionsChanged?()
+        }
+    }
+
+    @objc private func addManagedApp() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let app = constraintIdentityResolver.resolve(bundleURL: url) else {
+            let alert = NSAlert()
+            alert.messageText = L10n.text("apps.unavailable")
+            alert.runModal()
+            return
+        }
+        editAppManagement {
+            try constraintRegistry.registerApp(identity: app.identity, displayName: app.displayName)
+        }
+    }
+
+    @objc private func toggleAppDeletion() {
+        selectingApps.toggle()
+        selectedApps.removeAll()
+        refreshConstraintRecords()
+    }
+
+    private func showAppDeletionChoices(_ records: [AppConstraintRecord]) {
+        let instructions = note("apps.choose_removal")
+        constraintRecordsStack.addArrangedSubview(instructions)
+        instructions.widthAnchor.constraint(equalTo: constraintRecordsStack.widthAnchor).isActive = true
+        constraintRecordsStack.setCustomSpacing(12, after: instructions)
+        selectedApps.formIntersection(records.map(\.identity))
+        for (index, record) in records.enumerated() {
+            let id = "app-choice-\(index)"
+            let button = NSButton(checkboxWithTitle: record.displayName, target: self,
+                                  action: #selector(selectAppForDeletion(_:)))
+            constraintIdentitiesByControlID[id] = record.identity
+            button.identifier = NSUserInterfaceItemIdentifier(id)
+            button.state = selectedApps.contains(record.identity) ? .on : .off
+            button.lineBreakMode = .byTruncatingTail
+            button.toolTip = record.displayName
+            constraintRecordsStack.addArrangedSubview(button)
+            let row = groupRows(from: button, in: constraintRecordsStack)
+            button.alignment = .left
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 24).isActive = true
+            button.widthAnchor.constraint(equalTo: row.widthAnchor,
+                                          constant: -(row.edgeInsets.left + row.edgeInsets.right)).isActive = true
+        }
+        confirmAppDeletion.target = self
+        confirmAppDeletion.action = #selector(deleteSelectedApps)
+        confirmAppDeletion.bezelStyle = .rounded
+        confirmAppDeletion.hasDestructiveAction = true
+        updateAppDeletionCount()
+        let cancel = NSButton(title: L10n.text("common.cancel"), target: self, action: #selector(toggleAppDeletion))
+        let actions = NSStackView()
+        actions.alignment = .centerY
+        actions.spacing = 8
+        actions.addView(cancel, in: .trailing)
+        actions.addView(confirmAppDeletion, in: .trailing)
+        constraintRecordsStack.addArrangedSubview(actions)
+        actions.widthAnchor.constraint(equalTo: constraintRecordsStack.widthAnchor).isActive = true
+        styleSettingGroups(constraintRecordsStack)
+    }
+
+    @objc private func selectAppForDeletion(_ sender: NSButton) {
+        guard let identity = constraintIdentity(for: sender) else { return }
+        if sender.state == .on { selectedApps.insert(identity) } else { selectedApps.remove(identity) }
+        updateAppDeletionCount()
+    }
+
+    private func updateAppDeletionCount() {
+        confirmAppDeletion.title = selectedApps.isEmpty
+            ? L10n.text("apps.remove_registration")
+            : L10n.format("apps.delete_count", selectedApps.count)
+        confirmAppDeletion.isEnabled = !selectedApps.isEmpty
+    }
+
+    @objc private func deleteSelectedApps() {
+        guard selectingApps, !selectedApps.isEmpty else { return }
+        editAppManagement {
+            let exclusionChanged = selectedApps.contains { constraintRegistry.record(for: $0)?.snapExcluded == true }
+            try constraintRegistry.deleteApps(selectedApps)
+            selectedApps.removeAll()
+            selectingApps = false
+            if exclusionChanged { onAppExclusionsChanged?() }
+        }
+    }
+
+    private func selectMeasurementItem(titles: [String], title: String, detail: String? = nil) -> Int? {
+        guard titles.count > 1 else { return titles.isEmpty ? nil : 0 }
+        let selector = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 360, height: 26), pullsDown: false)
+        // NSPopUpButton coalesces identical titles. Keep one entry per identity.
+        for name in titles {
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            selector.menu?.addItem(item)
+        }
+        selector.selectItem(at: 0)
+        let alert = NSAlert()
+        alert.messageText = title
+        if let detail { alert.informativeText = detail }
+        alert.accessoryView = selector
+        alert.addButton(withTitle: L10n.text("common.select"))
+        alert.addButton(withTitle: L10n.text("common.cancel"))
+        guard alert.runModal() == .alertFirstButtonReturn, titles.indices.contains(selector.indexOfSelectedItem) else { return nil }
+        return selector.indexOfSelectedItem
     }
 
     @objc private func acquireConstraintSizes(_ sender: NSButton) {
@@ -1510,44 +1641,31 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             return
         }
 
-        let window: ManagedWindow
-        if windows.count == 1 {
-            window = windows[0]
-        } else {
-            let selector = NSPopUpButton(
-                frame: NSRect(x: 0, y: 0, width: 360, height: 26),
-                pullsDown: false
-            )
-            var duplicateCounts: [String: Int] = [:]
-            let displayTitles = windows.enumerated().map { index, item in
-                let windowTitle = item.title.trimmingCharacters(
-                    in: .whitespacesAndNewlines
-                )
-                var title = windowTitle.isEmpty ? L10n.format("common.window_number", index + 1) : windowTitle
-                if requestedIdentity == nil, let app = apps[item.stableIdentity] {
-                    title = "\(app.displayName) — \(title)"
-                }
-                let nextCount = (duplicateCounts[title] ?? 0) + 1
-                duplicateCounts[title] = nextCount
-                return nextCount == 1 ? title : "\(title) (\(nextCount))"
-            }
-            selector.addItems(withTitles: displayTitles)
-
-            let selectionAlert = NSAlert()
-            selectionAlert.messageText = L10n.text("constraints.alert.select_window.title")
-            selectionAlert.informativeText =
-                L10n.text("constraints.alert.select_window.detail")
-            selectionAlert.accessoryView = selector
-            selectionAlert.addButton(withTitle: L10n.text("common.select"))
-            selectionAlert.addButton(withTitle: L10n.text("common.cancel"))
-            guard selectionAlert.runModal() == .alertFirstButtonReturn else {
-                return
-            }
-            let selectedIndex = max(0, selector.indexOfSelectedItem)
-            guard windows.indices.contains(selectedIndex) else { return }
-            window = windows[selectedIndex]
+        let appNames = Dictionary(apps.values.map { ($0.identity, $0.displayName) },
+                                  uniquingKeysWith: { first, _ in first })
+        let identities = appNames.keys.sorted {
+            let order = appNames[$0, default: ""].localizedStandardCompare(appNames[$1, default: ""])
+            return order == .orderedSame ? $0.storageKey < $1.storageKey : order == .orderedAscending
         }
-
+        let names = identities.map { id -> String in
+            let name = appNames[id, default: id.bundleIdentifier]
+            return appNames.values.filter { $0 == name }.count > 1 ? "\(name) (\(id.webAppID ?? id.bundleIdentifier))" : name
+        }
+        guard let appIndex = selectMeasurementItem(titles: names, title: L10n.text("settings.constraints.measure_window")) else { return }
+        let selected = identities[appIndex]
+        let appWindows = windows.filter { apps[$0.stableIdentity]?.identity == selected }
+        var duplicateCounts: [String: Int] = [:]
+        let titles = appWindows.enumerated().map { index, item in
+            let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = name.isEmpty ? L10n.format("common.window_number", index + 1) : name
+            duplicateCounts[title, default: 0] += 1
+            let count = duplicateCounts[title, default: 1]
+            return count == 1 ? title : "\(title) (\(count))"
+        }
+        guard let index = selectMeasurementItem(titles: titles,
+                    title: L10n.text("constraints.alert.select_window.title"),
+                    detail: L10n.text("constraints.alert.select_window.detail")) else { return }
+        let window = appWindows[index]
         guard let app = apps[window.stableIdentity] else { return }
         guard let screen = bestScreen(for: window.frame) else {
             let alert = NSAlert()
@@ -1640,14 +1758,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         grid.rowSpacing = 6
         grid.columnSpacing = 10
         for index in values.indices {
-            grid.addRow(with: [labels[index], values[index]])
+            let bound = AppConstraintBound.allCases[index]
+            let review = record.candidateConflictBounds.contains(bound) || record.verificationRequiredBounds.contains(bound)
+            let status = NSTextField.primaryLabel(review ? L10n.text("apps.review") : "")
+            grid.addRow(with: [labels[index], values[index], status])
         }
 
         // NSAlert does not derive an accessory view's outer size from the
         // accessory's Auto Layout content. Give it a concrete container so
         // the value grid cannot collapse to a zero-sized mystery panel.
         let valuePanel = NSView(
-            frame: NSRect(x: 0, y: 0, width: 250, height: 112)
+            frame: NSRect(x: 0, y: 0, width: max(320, grid.fittingSize.width), height: 112)
         )
         valuePanel.addSubview(grid)
         NSLayoutConstraint.activate([
@@ -1680,8 +1801,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         alert.addButton(withTitle: L10n.text("common.delete"))
         alert.addButton(withTitle: L10n.text("common.cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        constraintRegistry.deleteRecord(identity: identity)
-        refreshConstraintRecords()
+        editAppManagement { try constraintRegistry.clearSizes(for: identity) }
     }
 
     private func constraintIdentity(for sender: NSControl) -> AppConstraintIdentity? {
@@ -1734,6 +1854,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         informationWindow?.showWindow(nil)
     }
 
+    @objc private func changeRemovalChoice(_ sender: NSPopUpButton) {
+        removalDialog?.informativeText = L10n.text(AppRemovalChoice(rawValue: sender.indexOfSelectedItem) == .obsolete
+                                                    ? "cleanup.obsolete_note" : "cleanup.note")
+    }
+
     @objc private func showRemoval() {
         guard !constraintMeasurementInProgress, !constraintMeasurementOperationActive else {
             let alert = NSAlert()
@@ -1744,9 +1869,12 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         let alert = NSAlert()
         alert.messageText = L10n.text("cleanup.title")
-        alert.informativeText = L10n.text("cleanup.note")
+        removalDialog = alert
         let popup = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 470, height: 28))
         AppRemovalChoice.allCases.forEach { popup.addItem(withTitle: $0.title) }
+        popup.target = self
+        popup.action = #selector(changeRemovalChoice(_:))
+        changeRemovalChoice(popup)
         alert.accessoryView = popup
         alert.addButton(withTitle: L10n.text("cleanup.cancel"))
         alert.addButton(withTitle: L10n.text("setup.continue"))
@@ -1756,12 +1884,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         confirmation.alertStyle = .warning
         confirmation.messageText = choice.title
         let domain = Bundle.main.bundleIdentifier ?? "unbundled"
-        confirmation.informativeText = L10n.text("cleanup.note") + "\n\n" + domain
+        confirmation.informativeText = L10n.text(choice == .obsolete ? "cleanup.obsolete_note" : "cleanup.note") + "\n\n" + domain
             + (choice == .everything ? "\n" + Bundle.main.bundleURL.path : "")
         confirmation.addButton(withTitle: L10n.text("cleanup.cancel"))
-        confirmation.addButton(withTitle: L10n.text("cleanup.confirm"))
+        confirmation.addButton(withTitle: L10n.text(choice == .obsolete ? "cleanup.clean" : "cleanup.confirm"))
         guard confirmation.runModal() == .alertSecondButtonReturn else { return }
-        onRemoval?(choice)
+        if choice == .obsolete {
+            editAppManagement { onRemoval?(choice) }
+        } else {
+            onRemoval?(choice)
+        }
     }
 
     @objc private func toggleLaunchAtLogin() {

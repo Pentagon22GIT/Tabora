@@ -49,7 +49,7 @@
 "settings.window.title" = "Tabora 設定";
 "settings.category.general" = "一般";
 "settings.category.commands" = "快速鍵設定";
-"settings.category.constraints" = "大小限制";
+"settings.category.constraints" = "App 管理";
 "settings.category.experimental" = "實驗性功能";
 
 "settings.general.launch_at_login" = "登入時打開 Tabora";
@@ -105,14 +105,10 @@
 "settings.commands.clear_all" = "清除所有快速鍵";
 "settings.commands.press_key" = "請按快速鍵…";
 
-"settings.constraints.title" = "依 App 設定大小限制";
 "settings.constraints.confirm_new" = "記錄新的大小限制前詢問";
-"settings.constraints.note" = "經過確認的限制會用於視窗佈局和連動調整大小。";
-"settings.constraints.measure_window" = "選擇視窗並測量尺寸…";
+"settings.constraints.measure_window" = "選擇 App 並測量大小限制…";
 "settings.constraints.empty" = "尚未記錄任何 App。";
 "settings.constraints.needs_review_suffix" = "（需要檢查）";
-"settings.constraints.pending_suffix" = "（等待檢查）";
-"settings.constraints.allow_recording" = "允許記錄";
 "settings.constraints.measure" = "測量大小";
 "settings.constraints.inspect" = "檢視數值";
 "settings.constraints.not_measured" = "尚未測量";
@@ -164,9 +160,9 @@
 "constraints.alert.busy.detail" = "正在貼齊、調整大小或執行其他視窗操作時無法測量大小。";
 "constraints.alert.values.title" = "%@ 的大小限制";
 "constraints.alert.values.detail" = "這些是目前儲存的數值。若要更新，請選擇「測量大小」。";
-"constraints.alert.delete.title" = "要刪除 %@ 的記錄嗎？";
+"constraints.alert.delete.title" = "刪除 %@ 的大小限制？";
 "constraints.permission.title" = "偵測到 %@ 可能有大小限制";
-"constraints.permission.detail" = "是否允許記錄，並移動目標視窗以測量所有可用的最小與最大大小？若目標視窗屬於某個群組，測量結束時將解散該群組。";
+"constraints.permission.detail" = "是否移動目標視窗以測量所有可用的最小與最大大小？若目標視窗屬於某個群組，測量結束時將解散該群組。";
 "constraints.multiple_apps" = "%d 個 App";
 
 "group.title" = "群組";
@@ -217,7 +213,7 @@
 "setup.title" = "歡迎使用 Tabora";
 "setup.welcome" = "感謝您安裝 Tabora。";
 "setup.about" = "Tabora 由 pent. 開發，協助您輕鬆排列視窗，無需複雜的初始設定。";
-"setup.privacy" = "我們尊重您的隱私和選擇。Tabora 不收集分析或追蹤資料，也不向外部傳送視窗資訊或影像。視窗排列在本機處理，設定及您允許的 App 尺寸限制儲存在本機。預覽影像為選用功能，僅在記憶體中處理。";
+"setup.privacy" = "我們尊重您的隱私和選擇。Tabora 不收集分析或追蹤資料，也不向外部傳送視窗資訊或影像。視窗排列在本機處理。設定、已登錄 App 的識別資訊、尺寸限制及吸附排除設定也儲存在本機。預覽影像為選用功能，僅在記憶體中處理。";
 "setup.license" = "Tabora 依 Apache License 2.0 提供。本頁面僅介紹應用程式，不要求您接受新的使用條件。您可隨時在 macOS 系統設定中變更應用程式權限。";
 "setup.patents_title" = "專利與開發方針";
 "setup.patents" = "Tabora 尊重在日本有效的專利權，並在設計視窗操作方式時參考日本專利。";
@@ -230,9 +226,9 @@
 "cleanup.title" = "刪除資料或解除安裝";
 "cleanup.button" = "選擇要刪除的項目…";
 "cleanup.settings" = "刪除設定並結束";
-"cleanup.records" = "刪除 App 尺寸記錄並結束";
+"cleanup.records" = "刪除 App 管理記錄並結束";
 "cleanup.all" = "刪除所有資料並將此 App 移到垃圾桶";
-"cleanup.note" = "僅影響目前的 Tabora 版本。結束時釋放影像快取。完整解除安裝會移除登入項目、設定和 App 尺寸記錄，並將此 App 移到垃圾桶。不會變更系統權限、診斷記錄、手動匯出的檔案或其他副本。 僅刪除設定時也會關閉登入時啟動 Tabora。僅刪除尺寸限制記錄不會變更登入設定。";
+"cleanup.note" = "僅影響目前的 Tabora 版本。結束時釋放影像快取。完整解除安裝會移除登入項目、設定和 App 管理記錄，並將此 App 移到垃圾桶。不會變更系統權限、診斷記錄、手動匯出的檔案或其他副本。 僅刪除設定時也會關閉登入時啟動 Tabora。僅刪除App 管理記錄不會變更登入設定。";
 "cleanup.cancel" = "取消";
 "cleanup.confirm" = "確認並結束";
 "cleanup.error" = "無法完成刪除";
@@ -287,3 +283,15 @@
 
 "settings.gesture.reassign" = "使用手勢重新配置群組視窗";
 "settings.gesture.reassign.note" = "朝目前視窗所在的區域滑動，即可重新選擇該區域的視窗。取消會保留原有配置。";
+"apps.add" = "加入 App…";
+"apps.remove" = "移除 App…";
+"apps.sizes" = "大小限制";
+"apps.include" = "納入吸附範圍";
+"apps.remove_registration" = "移除登錄";
+"apps.unavailable" = "無法識別此 App。";
+"apps.review" = "待確認";
+"apps.choose_removal" = "選擇要移除的 App。所選 App 的大小限制與吸附排除設定將會刪除。";
+"apps.delete_count" = "移除所選的 %d 項";
+"cleanup.obsolete" = "清理已停用的設定";
+"cleanup.obsolete_note" = "刪除舊版本儲存且現已停用的設定。";
+"cleanup.clean" = "清理";

@@ -26,6 +26,11 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.shortcutRecording = recording
             self?.configureShortcuts()
         }
+        controller.canEditAppManagement = { [weak self] in self?.controller.canEditAppManagement == true }
+        controller.onAppExclusionsChanged = { [weak self] in
+            self?.controller.appExclusionsDidChange()
+            self?.configureShortcuts()
+        }
         controller.onConstraintMeasurementWillBegin = { [weak self] identity in
             self?.controller.beginConstraintMeasurement(windowIdentity: identity) ?? false
         }
@@ -110,8 +115,21 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
                 if SettingsWindowController.ownsInput(NSApp.window(withWindowNumber: number)) { return nil }
             }
-            return c.windowService.windowServerSelectionSnapshot()
+            guard let selection = c.windowService.windowServerSelectionSnapshot(),
+                  !c.isSnapExcluded(pid: selection.pid) else { return nil }
+            return selection
         }
+        gestures.bypassScroll = { [weak self] pid, point, began in
+            guard let controller = self?.controller, controller.hasAppExclusions else { return false }
+            if controller.isSnapExcluded(pid: pid) { return true }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               controller.isSnapExcluded(pid: front.processIdentifier) { return true }
+            guard began || pid <= 0, let hit = controller.windowService.windowOcclusionSnapshot().first(where: {
+                $0.layer >= 0 && $0.frame.contains(point)
+            }) else { return false }
+            return controller.isSnapExcluded(pid: hit.pid)
+        }
+        controller.onActiveApplicationChange = { [weak self] in self?.configureShortcuts() }
         gestures.snap = { [weak self] zone, selection, press in
             guard AppSettings.shared.gestureSnapEnabled else { return }
             self?.controller.snapFocusedWindow(to: zone, input: .gesture, expecting: selection, optionPress: press)
@@ -222,11 +240,16 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func configureShortcuts() {
-        guard !shortcutRecording else { shortcutManager.clear(); return }
+        let frontExcluded = NSWorkspace.shared.frontmostApplication.map {
+            controller.isSnapExcluded(pid: $0.processIdentifier)
+        } ?? false
+        guard !shortcutRecording, !frontExcluded else { shortcutManager.clear(); return }
         shortcutManager.register(bindings: AppSettings.shared.enabledShortcuts) { [weak self] action in
             guard let self, self.controller.isControllerRunning, self.controller.isUserSessionActive,
                   !self.controller.isApplicationInteractionSuppressed,
                   !(NSApp.isActive && SettingsWindowController.ownsInput(NSApp.keyWindow)) else { return }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               self.controller.isSnapExcluded(pid: front.processIdentifier) { return }
             if action == .toggleSplitLock {
                 guard AppSettings.shared.gestureSnapEnabled else { return }
                 AppSettings.shared.splitLockEnabled.toggle()
@@ -310,6 +333,13 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func removeApplicationData(_ choice: AppRemovalChoice) {
+        if choice == .obsolete {
+            do {
+                try AppRemoval.perform(choice, domain: Bundle.main.bundleIdentifier ?? "",
+                                       applicationURL: Bundle.main.bundleURL)
+            } catch { NSAlert(error: error).runModal() }
+            return
+        }
         // Stop capture, observers and writers before deleting persistent state.
         guard controller.prepareForRemoval() else {
             let alert = NSAlert()

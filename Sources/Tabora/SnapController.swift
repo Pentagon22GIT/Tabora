@@ -1489,6 +1489,64 @@ final class SnapController {
             && AXIsProcessTrusted()
     }
 
+    // A process match uses the same signing identity (including Chrome app IDs)
+    // as the size registry. Keep signing work out of repeated input events.
+    private var exclusionCache: [pid_t: (app: NSRunningApplication, identity: AppConstraintIdentity)] = [:]
+
+    var hasAppExclusions: Bool { !appConstraintRegistry.excludedIdentities.isEmpty }
+
+    func isSnapExcluded(pid: pid_t) -> Bool {
+        let excluded = appConstraintRegistry.excludedIdentities
+        guard !excluded.isEmpty, pid > 0 else { return false }
+        if let cached = exclusionCache[pid], !cached.app.isTerminated {
+            return excluded.contains(cached.identity)
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              let identity = appConstraintIdentityResolver.resolve(app)?.identity else { return false }
+        exclusionCache[pid] = (app, identity)
+        return excluded.contains(identity)
+    }
+
+    var canEditAppManagement: Bool {
+        !isConstraintMeasurementActive && !isConstraintPermissionPromptActive
+            && !isRestoreTransactionActive && !isSnapPlacementInProgress
+            && !isSnapRollbackActive && !isHandleResizeRollbackActive
+            && !groupSpaceMigrationLine.ownsWindowMutationTransaction
+            && handleResizeSession == nil && !isHandleResizeFinalizing
+            && manualResizeWindow == nil && dragWindow == nil && pendingDragWindow == nil
+            && stagedGroupDeparture == nil && !isAssistPlacementPending
+    }
+
+    func appExclusionsDidChange() {
+        let excludedLocks = Set(lockedPlacements.compactMap { key, placement in
+            isSnapExcluded(pid: placement.pid) ? key : nil
+        })
+        if let session = activeSession {
+            var members = session.occupiedStableIDs
+            if let original = session.gestureSlotOriginalID { members.insert(original) }
+            if !members.isDisjoint(with: excludedLocks) { cancelAssist() }
+        }
+        for key in excludedLocks {
+            if !dissolveExplicitGroupForUserDeparture(containing: key) {
+                lockedPlacements.removeValue(forKey: key)
+                restoreFrames.removeValue(forKey: key)
+                removeConnections(for: key)
+            }
+        }
+        // Refresh the candidate list without abandoning an unrelated partial group.
+        if let session = activeSession, picker.isVisible,
+           let display = session.displayID, let screen = screen(withDisplayID: display) {
+            presentAssist(session: session, on: screen)
+        }
+        for (id, target) in standaloneRestoreTargets where isSnapExcluded(pid: target.pid) {
+            restoreFrames.removeValue(forKey: id)
+        }
+        snapshotTransactions.removeAll { transaction in
+            transaction.snapshots.contains { isSnapExcluded(pid: $0.pid) }
+        }
+        if canRefreshPresentationAfterAsyncTransaction { refreshResizeHandles() }
+    }
+
     func snapFocusedWindow(to zone: SnapZone, input: SnapInput = .shortcut, expecting expected: WindowServerSelectionSnapshot? = nil, optionPress: GestureOptionPress? = nil) {
         guard !isApplicationInteractionSuppressed, !isSnapRollbackActive,
               !groupSpaceMigrationLine.ownsWindowMutationTransaction,
@@ -1498,7 +1556,7 @@ final class SnapController {
                   messagingTimeout: AXMessagingTimeoutPolicy.interactiveOperation
               ) else { return }
         let window = windowService.resolvingWindowServerIdentity(focusedWindow)
-        guard let selectedWindowID = window.cgWindowID,
+        guard !isSnapExcluded(pid: window.pid), let selectedWindowID = window.cgWindowID,
               let selection = windowService.windowServerSelectionSnapshot(),
               expected == nil || expected == selection,
               selection.pid == window.pid,
@@ -1749,7 +1807,10 @@ final class SnapController {
             forName: NSWorkspace.didTerminateApplicationNotification,
             object: NSWorkspace.shared,
             queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] event in
+            if let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+                self?.exclusionCache.removeValue(forKey: app.processIdentifier)
+            }
             self?.reconcileAppConstraintLifecycle()
         })
 
@@ -1781,6 +1842,7 @@ final class SnapController {
             self.groupSpaceMigrationReservationShadowObserver
                 .suppressPresentationImmediately()
             self.handleResizeHandlePresentationSignal(.applicationActivated)
+            self.onActiveApplicationChange?()
             self.activeWindowObserver.observe(application)
             // Keep controls suspended until the settled selection has been
             // classified as a desktop group click or a system-level single
@@ -2265,6 +2327,7 @@ final class SnapController {
         }
     }
 
+    var onActiveApplicationChange: (() -> Void)?
     var recoverShortcutRegistration: (() -> Void)?
     var retryGestureRegistration: (() -> Void)?
 
@@ -2643,14 +2706,22 @@ final class SnapController {
         // Mouse-down is a Window Server observation first. AX activation can
         // settle later, but any retry must resolve this exact physical surface.
         obscuredDragSource = nil
-        prepareUnresolvedNativeResizeCandidates(at: point)
         let snapshot = windowService.windowOcclusionSnapshot()
         let bindings = persistedManagedWindowBindings
-        guard let evidence = windowService.pointerDragSurfaceEvidence(
-            at: point,
-            snapshot: snapshot,
-            eventHandlerWindowID: eventHandlerWindowID
-        ) else {
+        let surface = windowService.pointerDragSurfaceEvidence(
+            at: point, snapshot: snapshot, eventHandlerWindowID: eventHandlerWindowID
+        )
+        let ownerPID = surface?.selection.pid ?? snapshot.first {
+            $0.layer >= 0 && $0.frame.contains(point)
+        }?.pid
+        let excluded = ownerPID.map { isSnapExcluded(pid: $0) } ?? false
+        if excluded {
+            pendingNativeResizeCandidates.removeAll()
+            unresolvedNativeResizeWasActivated = false
+        } else {
+            prepareUnresolvedNativeResizeCandidates(at: point)
+        }
+        guard let evidence = surface, !excluded else {
             pendingDragWindow = nil
             pendingDragWindowFrame = nil
             pendingDragWindowServerFrame = nil
@@ -2706,6 +2777,10 @@ final class SnapController {
 
     private func resolveDeferredPointerDragIfNeeded() -> Bool {
         guard var deferred = deferredPointerDragResolution else { return true }
+        if isSnapExcluded(pid: deferred.evidence.selection.pid) {
+            deferredPointerDragResolution = nil
+            return false
+        }
         deferred.attempts += 1
         deferredPointerDragResolution = deferred
         if let window = windowService.resolvePointerDragSurface(
@@ -3689,6 +3764,7 @@ final class SnapController {
             completion?(false)
             return
         }
+        guard !isSnapExcluded(pid: window.pid) else { completion?(false); return }
         if input != .gesture && input != .assist { gestureOptionPress = nil }
         var zone = direction
         var lockedExchange = false
@@ -3887,7 +3963,7 @@ final class SnapController {
             var measurementWindowIdentityByApp:
                 [AppConstraintIdentity: String] = [:]
             var permissionRequests:
-                [AppConstraintIdentity: ConstraintRecordingPermissionRequest] = [:]
+                [AppConstraintIdentity: ConstraintMeasurementRequest] = [:]
             var terminalWasDelivered = false
 
             func operationBoundKey(
@@ -4009,12 +4085,9 @@ final class SnapController {
                         epsilon: epsilon
                     )
                 if let constraintIdentity = item.appConstraintIdentity,
-                   ConstraintPermissionPromptPolicy
+                   ConstraintMeasurementPromptPolicy
                     .shouldRequestFromOperationLocalEvidence(
                         hasAttributableBounds: !localBounds.isEmpty || needsIsolatedMeasurement,
-                        currentPermission: self.appConstraintRegistry
-                            .record(for: constraintIdentity)?
-                            .recordingPermission,
                         popupEnabled:
                             self.settings.constraintRecordingPromptsEnabled
                     ) {
@@ -4024,7 +4097,7 @@ final class SnapController {
                     // Only the later user-authorized full calibration may
                     // write explicit constraints.
                     permissionRequests[constraintIdentity] = self
-                        .mergedConstraintPermissionRequest(
+                        .mergedConstraintMeasurementRequest(
                             existing: permissionRequests[constraintIdentity],
                             identity: constraintIdentity,
                             displayName: item.appConstraintDisplayName,
@@ -4071,9 +4144,9 @@ final class SnapController {
                             popupEnabled:
                                 self.settings.constraintRecordingPromptsEnabled
                         )
-                    if disposition == .requestPermission {
+                    if disposition == .requestMeasurement {
                         permissionRequests[rejection.identity] = self
-                            .mergedConstraintPermissionRequest(
+                            .mergedConstraintMeasurementRequest(
                                 existing: permissionRequests[rejection.identity],
                                 identity: rejection.identity,
                                 displayName: rejection.displayName,
@@ -4098,7 +4171,7 @@ final class SnapController {
                     self.pendingPlacementSnapshots.removeValue(
                         forKey: window.stableIdentity
                     )
-                    self.presentConstraintRecordingPermissionRequests(
+                    self.presentConstraintMeasurementRequests(
                         permissionRequests
                     )
                     self.finishSnapPlacementPresentation(
@@ -4119,7 +4192,7 @@ final class SnapController {
                         completion?(false)
                         return
                     }
-                    self.presentConstraintRecordingPermissionRequests(
+                    self.presentConstraintMeasurementRequests(
                         permissionRequests
                     )
                     self.finishSnapPlacementPresentation(
@@ -4168,7 +4241,7 @@ final class SnapController {
                 // it while the structural snap is still provisional: the
                 // register/commit (or its rollback) must finish first.
                 let finalizationCompletion: (Bool) -> Void = { [weak self] result in
-                    self?.presentConstraintRecordingPermissionRequests(
+                    self?.presentConstraintMeasurementRequests(
                         permissionRequests
                     )
                     completion?(result)
@@ -5043,7 +5116,7 @@ final class SnapController {
             }
         }
         let candidates = assistVisibleWindows.filter { candidate in
-            isAssistCandidate(candidate.stableIdentity, in: session)
+            !isSnapExcluded(pid: candidate.pid) && isAssistCandidate(candidate.stableIdentity, in: session)
         }
         guard !candidates.isEmpty else {
             discardIncompleteAssistGroup()

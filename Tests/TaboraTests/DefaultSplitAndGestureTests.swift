@@ -91,6 +91,29 @@ final class DefaultSplitAndGestureTests: XCTestCase {
         XCTAssertEqual(fired, [.topLeft])
     }
 
+    func testExcludedScrollPassesThroughAndCancelsQueuedSnapAndMomentum() {
+        let monitor = TrackpadSnapMonitor()
+        monitor.target = { WindowServerSelectionSnapshot(pid: 42, windowID: 10) }
+        monitor.snap = { _, _, _ in XCTFail("An excluded sequence cannot dispatch a snap") }
+        func send(_ phase: NSEvent.Phase, momentum: NSEvent.Phase = [], excluded: Bool) -> Bool {
+            monitor.consume(precise: true, phase: phase, momentum: momentum, modifiers: [.option],
+                            delta: CGPoint(x: 80, y: 0), inverted: true, excluded: excluded)
+        }
+        XCTAssertFalse(send(.began, excluded: true))
+        XCTAssertFalse(send(.changed, excluded: false))
+        XCTAssertFalse(send(.ended, excluded: false))
+        XCTAssertTrue(send(.began, excluded: false))
+        XCTAssertFalse(send(.changed, excluded: true))
+        XCTAssertFalse(send(.ended, excluded: false))
+        XCTAssertTrue(send(.began, excluded: false))
+        XCTAssertTrue(send(.ended, excluded: false))
+        XCTAssertFalse(send([], momentum: .began, excluded: true))
+        XCTAssertFalse(send([], momentum: .ended, excluded: false))
+        let drained = expectation(description: "Pending dispatch checked")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 1)
+    }
+
     func testUpwardMaximizeRequiresGesturesAndOnlyRemapsStraightUp() throws {
         let domain = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))

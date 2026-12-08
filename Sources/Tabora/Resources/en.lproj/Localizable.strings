@@ -49,7 +49,7 @@
 "settings.window.title" = "Tabora Settings";
 "settings.category.general" = "General";
 "settings.category.commands" = "Shortcut Settings";
-"settings.category.constraints" = "Size Constraints";
+"settings.category.constraints" = "App Management";
 "settings.category.experimental" = "Experimental";
 
 "settings.general.launch_at_login" = "Open Tabora at Login";
@@ -105,14 +105,10 @@
 "settings.commands.clear_all" = "Clear All Shortcuts";
 "settings.commands.press_key" = "Press Shortcut…";
 
-"settings.constraints.title" = "Size Constraints by App";
 "settings.constraints.confirm_new" = "Ask Before Recording New Size Constraints";
-"settings.constraints.note" = "Verified constraints are used for layouts and linked resizing.";
-"settings.constraints.measure_window" = "Measure a window…";
+"settings.constraints.measure_window" = "Measure an App’s Size Constraints…";
 "settings.constraints.empty" = "No apps have been recorded.";
 "settings.constraints.needs_review_suffix" = " (Needs Review)";
-"settings.constraints.pending_suffix" = " (Pending Review)";
-"settings.constraints.allow_recording" = "Allow Recording";
 "settings.constraints.measure" = "Measure Sizes";
 "settings.constraints.inspect" = "View Values";
 "settings.constraints.not_measured" = "Not Measured";
@@ -164,9 +160,9 @@
 "constraints.alert.busy.detail" = "Sizes can’t be measured during snapping, resizing, or another window operation.";
 "constraints.alert.values.title" = "Size Constraints for %@";
 "constraints.alert.values.detail" = "These are the currently saved values. To update them, choose Measure Sizes.";
-"constraints.alert.delete.title" = "Delete the record for %@?";
+"constraints.alert.delete.title" = "Delete size constraints for %@?";
 "constraints.permission.title" = "Possible Size Constraints Detected for %@";
-"constraints.permission.detail" = "Allow recording and move the target window to measure all available minimum and maximum sizes? If the window belongs to a group, Tabora dissolves that group when measurement ends.";
+"constraints.permission.detail" = "Move the target window to measure all available minimum and maximum sizes? If the window belongs to a group, Tabora dissolves that group when measurement ends.";
 "constraints.multiple_apps" = "%d Apps";
 
 "group.title" = "Group";
@@ -217,7 +213,7 @@
 "setup.title" = "Welcome to Tabora";
 "setup.welcome" = "Thank you for installing Tabora.";
 "setup.about" = "Tabora, developed by pent., helps you arrange windows without complicated configuration.";
-"setup.privacy" = "Your privacy and choices matter. Tabora does not collect analytics or tracking data, or transmit window information or images. Window arrangement is processed on your Mac. Settings and authorized per-app size constraints are stored locally. Optional preview images stay in memory.";
+"setup.privacy" = "Your privacy and choices matter. Tabora does not collect analytics or tracking data, or transmit window information or images. Window arrangement is processed on your Mac. Settings, identifiers for registered apps, size constraints, and snap exclusions are stored on your Mac. Optional preview images stay in memory.";
 "setup.license" = "Tabora is provided under Apache License 2.0. This screen is information about the app, not a request to accept new terms. You can change app permissions at any time in macOS System Settings.";
 "setup.patents_title" = "Patent policy";
 "setup.patents" = "Tabora respects patent rights in force in Japan. We consult Japanese patents when designing window interactions.";
@@ -230,9 +226,9 @@
 "cleanup.title" = "Remove data or uninstall";
 "cleanup.button" = "Choose what to remove…";
 "cleanup.settings" = "Remove settings and quit";
-"cleanup.records" = "Remove recorded app size constraints and quit";
+"cleanup.records" = "Delete app management records and quit";
 "cleanup.all" = "Remove all data and move this app to Trash";
-"cleanup.note" = "Only this Tabora edition is affected. Image caches are released on exit. Full uninstall removes the login item, preferences and app constraints, then moves this app to Trash. OS permissions and diagnostics, manually exported files and other copies are not changed. Removing settings also turns off opening Tabora at login. Removing only size-constraint records leaves the login setting unchanged.";
+"cleanup.note" = "Only this Tabora edition is affected. Image caches are released on exit. Full uninstall removes the login item, preferences and app management records, then moves this app to Trash. OS permissions and diagnostics, manually exported files and other copies are not changed. Removing settings also turns off opening Tabora at login. Removing only app management records leaves the login setting unchanged.";
 "cleanup.cancel" = "Cancel";
 "cleanup.confirm" = "Confirm and quit";
 "cleanup.error" = "Removal could not be completed";
@@ -287,3 +283,15 @@
 
 "settings.gesture.reassign" = "Reassign a group slot";
 "settings.gesture.reassign.note" = "Swipe toward the current window’s slot to choose its occupant again. Cancel to keep the original layout.";
+"apps.add" = "Add App…";
+"apps.remove" = "Remove Apps…";
+"apps.sizes" = "Size constraints";
+"apps.include" = "Include in snapping";
+"apps.remove_registration" = "Remove registration";
+"apps.unavailable" = "This app could not be identified.";
+"apps.review" = "Needs review";
+"apps.choose_removal" = "Select apps to remove from this list. Their size constraints and snap exclusions will be deleted.";
+"apps.delete_count" = "Remove selected (%d)";
+"cleanup.obsolete" = "Clean up obsolete settings";
+"cleanup.obsolete_note" = "Remove saved settings that are no longer used by this version.";
+"cleanup.clean" = "Clean Up";

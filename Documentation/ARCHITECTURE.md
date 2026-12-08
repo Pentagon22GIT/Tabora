@@ -8,7 +8,7 @@
 - `AppSettings.swift` は現在のアプリの `UserDefaults.standard` domainへユーザー設定を保存し、`ServiceManagement` を使ってログイン項目登録を管理します。
 - `Localization.swift` は対応言語、初回言語決定、保存、resource bundle解決、日本語fallbackを一つの境界へ集約します。初回だけシステムの最優先言語を参照し、以後は保存した`appLanguage`を使用します。不正値とresource欠落は日本語へfail closedします。
 - `ConstraintStore.swift` はアプリ別App Constraint recordをschema version付きJSONとしてApplication SupportのBundle ID別directoryへatomic writeします。Official / Community間でrecordを暗黙共有せず、record単位でvalidationして1 recordの破損を他recordの消失へ波及させません。
-- `SettingsWindowController.swift` はサイドバーで一般、共有リサイズ、ウィンドウ配置、デフォルト分割率、サイズ制約、ジェスチャー、ドラッグ判定、コマンド設定、試験的機能を切り替え、「アプリ別のサイズ制約」でApp Constraintの記録許可・読み取り専用の値表示・明示計測・record削除をローカルstoreへ反映します。手動の数値編集経路は持ちません。一般設定の言語選択では適用ボタンだけを選択先言語で即時表示し、明示計測中は再起動を拒否します。
+- `SettingsWindowController.swift` はサイドバーで一般、共有リサイズ、ウィンドウ配置、デフォルト分割率、アプリ管理、ジェスチャー、ドラッグ判定、コマンド設定、試験的機能を切り替え、「アプリ管理」でアプリの登録、スナップ除外、項目別の制約値と要確認の表示、明示計測、制約値の削除、登録の複数削除をローカルstoreへ反映します。手動の数値編集経路は持ちません。一般設定の言語選択では適用ボタンだけを選択先言語で即時表示し、明示計測中は再起動を拒否します。
 - 言語適用は現在process内でUI objectを部分的に差し替えません。`AppMain.swift`が同じ`.app` bundleだけを対象にrelaunch helperを起動できた場合に限り選択を保存し、現在processを終了します。helperは親processの終了を有限時間確認してから`/usr/bin/open -g`を実行します。起動失敗時は保存も終了も行いません。この再起動境界はSnap / Group / Resize / Recovery / Mission Control stateへ新しいmutation経路を追加しません。
 - 2 / 3 / 4分割Assist切り替えは「ウィンドウ配置」の「オプションで分割数を変更」です。初回セットアップでは有効にします。保存済みの設定を優先し、既にセットアップ済みで値がない場合は無効として初期化します。保存キーは `experimentalAssistLayoutSwitchingEnabled` です。隣接Quarterが2枚配置されたsession、または単一Halfから反対側を異なる2windowへ分割可能なsessionだけ、Picker表示中にcombined-sessionのOption状態を約60 Hzで確認します。通常コマンド用Carbon HotKeyやkeyboard event経路には登録せず、Option eventも消費しません。session終了、cancel、drag、shared resize、Space/display遷移、設定OFFではtimerを即時解除します。
 
@@ -33,7 +33,7 @@
 - ドラッグ離脱時はメンバーを一時保持し、ドロップ後の配置処理中は復旧処理から旧グループを再構築しません。途中でタブが別ウィンドウになった場合は、元ウィンドウの実際の矩形と記録済みの矩形を照合して離脱を扱います。
 - グループ内ジェスチャがオフのとき、グループ内のジェスチャーは、同じグループの別メンバーの枠と移動先が一致すれば交換し、次に細分化の条件を判定します。どちらにも該当しない場合は元のグループを離脱します。自分の現在の枠を指定した場合も単独配置から候補選択を開始します。
 - 候補一覧は未使用のウィンドウと接続可能な空き枠から組み立てます。候補表示時にも既存メンバーと候補の制約から分割線を計算し、配置不能と確定した候補だけを該当枠から除外します。選択時には再計算します。選択時点で収まらない場合や、一時的に必要な情報を取得できない場合は候補を再選択できます。配置の確定時にもセッション・メンバー・対象枠の所有関係を照合します。
-- 細分化のキャンセル、候補の枯渇、サイズ制約の記録許可ダイアログによる中断は `discardIncompleteAssistGroup()` を通ります。未成立セッションに属する配置記録を解放し、実ウィンドウの矩形を維持します。
+- 細分化のキャンセル、候補の枯渇、サイズ制約の計測確認ダイアログによる中断は `discardIncompleteAssistGroup()` を通ります。未成立セッションに属する配置記録を解放し、実ウィンドウの矩形を維持します。
 - 相対的ジェスチャでは、グループ全体の前面表示を確認できたときだけ領域の隣接関係から入れ替え・細分化・無効を判定します。複数メンバーの交換も全員の制約から配置を計画し、構造の変更は全員の配置確定後にまとめて反映します。交換中のフォーカス変更は配置世代を更新しません。「ジェスチャーでグループを再配置」がオンなら、自枠への入力で候補を開きます。候補には元の窓と未所属の窓を含めます。候補の表示中は元のグループを保持し、キャンセルするとその配置に戻ります。候補を選んで配置を開始するときに元の枠を空け、他のメンバーを通常の候補選択セッションに引き継ぎます。以降のサイズ制約の判定、配置の確定、失敗時の処理は通常のスナップと共通です。
 - ジェスチャーをオフにするとグループ内ジェスチャと上スワイプの設定値、ショートカット割り当てを保持し、グループ内ジェスチャの切り替えキー登録を解除します。オンに戻すと現在の割り当てを再登録します。切り替え通知はグループ内ジェスチャのショートカットからだけ表示します。
 - 外部からの占有枠の置き換えは明示設定で許可します。グループ内のジェスチャー交換は移動元・相手の現在枠から計画し、確定時にもグループ世代と両者のゾーンを検証します。
@@ -71,11 +71,16 @@
 
 ## App Constraint
 
-- `AppConstraintModels.swift` は4 bound (`minWidth / minHeight / maxWidth / maxHeight`) のunknown / candidate / known、アプリ単位のRecordingPermission、persistent identityをモデル化します。
+- 「アプリを追加…」は計測を行わず、既存の登録と寸法を保持します。「アプリを選んでサイズ制約を取得…」は、計測結果に確定値があるときに登録と寸法を保存します。登録の有無と配置に使える確定値の有無は別々に判定します。
+- スナップ除外は `snapExcluded == true` で判定します。旧 `recordingPermission` は通常保存で保持し、学習・配置・除外の判定には使用しません。クリーニングは残っている廃止済みキーを値にかかわらず取り除き、登録と現行の設定を保持します。
+- 自動検出で得た最初の確実な境界は候補として保持します。同じ境界に対する次の確実な観測が誤差範囲内で一致し、既存範囲と整合した場合に確定します。保存値との食い違いは値を保持して該当項目を要確認とします。
+- スナップ除外はドラッグ開始、ジェスチャの入力取得、コマンド、配置アシストと最終配置で判定します。重なり判定では除外アプリのウィンドウも観測します。
+
+- `AppConstraintModels.swift` は4 bound (`minWidth / minHeight / maxWidth / maxHeight`) のunknown / candidate / known、アプリ単位のスナップ除外、persistent identityをモデル化します。
 - `ConstraintProbe.swift` はTaboraが実際に送ったAX mutationのrequested frameとsettle後accepted frameを比較し、screen / system / peer constraint / AX failure / orthogonal ambiguityを除外した`confirmedAppRejection`だけを学習・constraint由来departureの根拠にします。通常resize履歴は学習しません。
 - `ConstraintStore.swift` 内のregistryはknownだけをactive solverへ公開し、candidateをactive geometryへ入れません。通常の候補選択とジェスチャーによる枠の再選択は同じ配置計算を使います。補正時間を通して候補ウィンドウが登録値より厳しいサイズを返し、一方の軸に原因を絞れる場合、その配置に限って境界を再計算できます。登録済みの値は保持し、矛盾した値には再確認の印を付けます。元の寸法のままの応答は新たな最小・最大値として保存せず、候補配置では他のメンバーと両立する境界を一度試します。
-- shared resize sessionはdrag開始時のregistry generationとlegal rangeへ固定します。drag中のpermission / measurement変更で境界rangeをジャンプさせず、次interactionから新constraintを使用します。
-- `ConstraintMeasurementEngine.swift` はユーザーが「サイズを取得」を明示実行した場合、またはサイズ差の許可画面で「取得する」を選んだ場合だけ、取得可能な4 boundを軸ごとに測定します。設定のアプリ別ボタンではそのアプリのウィンドウが対象です。「ウィンドウを選んでサイズを取得…」では未登録のアプリを含む計測可能なウィンドウから選択し、スナップ由来の許可経路ではそのexact triggering windowだけを再検証して使用します。最小値はシステム下限と区別できる小さな値を最初に要求します。サイズが読み取り専用の場合はAXとWindowServerの寸法の一致を確認し、書き込み可能でも拡大・縮小の両方を拒む軸は復元後の実寸と照合して固定値を記録します。サイズを書き換える計測では元の位置と寸法への復元を試み、screen usable edgeへ到達しただけのmaximumや曖昧な結果をknownへしません。explicit measurementでunknownだっただけでは既存knownを削除しません。進捗は固定の非modal panelへ表示し、物理復元の試行後に計測開始時のグループIDとメンバー集合を照合し、一致するグループの配置ロック・ハンドル・代理画像を解放します。interaction suppressionを解除した後、同じpanelを結果表示へ切り替えてユーザーの「完了」操作まで保持します。
+- shared resize sessionはdrag開始時のregistry generationとlegal rangeへ固定します。drag中の登録 / 計測変更で境界rangeをジャンプさせず、次interactionから新constraintを使用します。
+- `ConstraintMeasurementEngine.swift` はユーザーが「サイズを取得」を明示実行した場合、またはサイズ差の許可画面で「取得する」を選んだ場合だけ、取得可能な4 boundを軸ごとに測定します。設定のアプリ別ボタンではそのアプリのウィンドウが対象です。「アプリを選んでサイズ制約を取得…」では未登録を含む計測可能なアプリを選び、同じアプリに対象ウィンドウが複数あればその中から選択し、スナップ由来の許可経路ではそのexact triggering windowだけを再検証して使用します。最小値はシステム下限と区別できる小さな値を最初に要求します。サイズが読み取り専用の場合はAXとWindowServerの寸法の一致を確認し、書き込み可能でも拡大・縮小の両方を拒む軸は復元後の実寸と照合して固定値を記録します。サイズを書き換える計測では元の位置と寸法への復元を試み、screen usable edgeへ到達しただけのmaximumや曖昧な結果をknownへしません。explicit measurementでunknownだっただけでは既存knownを削除しません。進捗は固定の非modal panelへ表示し、物理復元の試行後に計測開始時のグループIDとメンバー集合を照合し、一致するグループの配置ロック・ハンドル・代理画像を解放します。interaction suppressionを解除した後、同じpanelを結果表示へ切り替えてユーザーの「完了」操作まで保持します。
 - 初回スナップのoperation-local alternativeは現在の配置の再計画と許可UIの先行予約にだけ使用できます。screen / system limitを除外できない差は対象外とし、この段階ではconstraint値を永続化せずgroup departureも認可しません。明示計測以外のpersistent learningとconstraint由来departureはbounded settlement後の`confirmedAppRejection`だけが認可し、許可後に実行した全辺明示計測だけが追加のknown値を書き込みます。
 - App Constraint lifecycleは起動時とapplication launch / terminate eventでrecord単位に再評価します。matching identityの実観測は既存recordをsilent reactivateし、署名不一致またはこのprocessで観測済みのbundle消失だけをdormant根拠にします。LaunchServicesの一時的不確実性は`unknown`として既存lifecycle stateを変更しません。
 - commit済みgroupのshared resize中に`confirmedAppRejection`が発生した場合、accepted current frameを残したままgroup relationshipだけをatomic departureでretireします。AX timeout / liveness unknownだけではgroupを破壊しません。

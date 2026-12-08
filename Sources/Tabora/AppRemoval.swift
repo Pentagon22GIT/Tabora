@@ -3,9 +3,23 @@ import Darwin
 import ServiceManagement
 
 enum AppRemovalChoice: Int, CaseIterable {
-    case settings, constraints, ratios, everything
+    case obsolete, settings, constraints, ratios, everything
     var title: String {
-        L10n.text(["cleanup.settings", "cleanup.records", "cleanup.ratios", "cleanup.all"][rawValue])
+        L10n.text(["cleanup.obsolete", "cleanup.settings", "cleanup.records", "cleanup.ratios", "cleanup.all"][rawValue])
+    }
+}
+
+// Extend these lists when an update retires a saved setting.
+enum ObsoleteSettings {
+    static let appRecordKeys: Set<String> = ["recordingPermission"]
+    static let preferenceKeys: Set<String> = []
+
+    static func removePreferences(keys: Set<String>, defaults: UserDefaults, domain: String) throws {
+        guard !keys.isEmpty, let stored = defaults.persistentDomain(forName: domain) else { return }
+        let present = keys.intersection(stored.keys)
+        guard !present.isEmpty else { return }
+        for key in present { defaults.removeObject(forKey: key) }
+        guard defaults.synchronize() else { throw AppRemovalError.operation(domain, EIO) }
     }
 }
 
@@ -29,7 +43,8 @@ enum AppRemoval {
         }
     }
 
-    static func removeConstraints(home: URL, domain: String, dryRun: Bool = false) throws {
+    private static func withConstraintFile(home: URL, domain: String,
+                                           _ body: (Int32, String, stat) throws -> Void) throws {
         try validateDomain(domain)
         // Anchor each component to an open descriptor. Never follow a symlink,
         // including ancestors; a renamed parent cannot redirect unlinkat.
@@ -64,12 +79,39 @@ enum AppRemoval {
         guard info.st_mode & S_IFMT == S_IFREG, info.st_uid == geteuid(), info.st_nlink == 1 else {
             throw AppRemovalError.unsafeTarget(name)
         }
-        // unlinkat removes only this directory entry, even if replaced by a
-        // symlink after validation; it never traverses that link's destination.
-        if !dryRun, unlinkat(descriptor, name, 0) != 0 {
-            throw AppRemovalError.operation(name, errno)
+        try body(descriptor, name, info)
+    }
+
+    static func removeConstraints(home: URL, domain: String, dryRun: Bool = false) throws {
+        try withConstraintFile(home: home, domain: domain) { parent, name, _ in
+            if !dryRun, unlinkat(parent, name, 0) != 0 { throw AppRemovalError.operation(name, errno) }
         }
-        // Leave empty directories in place: never recursively remove unknown data.
+    }
+
+    static func cleanObsoleteAppSettings(home: URL, domain: String) throws {
+        try withConstraintFile(home: home, domain: domain) { parent, name, original in
+            let source = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+            guard source >= 0 else { throw AppRemovalError.operation(name, errno) }
+            let input = FileHandle(fileDescriptor: source, closeOnDealloc: true)
+            var opened = stat()
+            guard fstat(source, &opened) == 0, opened.st_dev == original.st_dev,
+                  opened.st_ino == original.st_ino else { throw AppRemovalError.unsafeTarget(name) }
+            let data = try input.readToEnd() ?? Data()
+            guard let cleaned = try ConstraintStore.removingObsoleteFields(from: data) else { return }
+            let temporary = ".cleanup-" + UUID().uuidString
+            let destination = openat(parent, temporary, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+            guard destination >= 0 else { throw AppRemovalError.operation(name, errno) }
+            defer { _ = unlinkat(parent, temporary, 0) }
+            let output = FileHandle(fileDescriptor: destination, closeOnDealloc: true)
+            try output.write(contentsOf: cleaned)
+            try output.synchronize()
+            try output.close()
+            var current = stat()
+            guard fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+                  current.st_dev == original.st_dev, current.st_ino == original.st_ino,
+                  current.st_nlink == 1 else { throw AppRemovalError.unsafeTarget(name) }
+            guard renameat(parent, temporary, parent, name) == 0 else { throw AppRemovalError.operation(name, errno) }
+        }
     }
 
     private static func pathHasNoSymlinkComponents(_ url: URL, directory: Bool) -> Bool {
@@ -145,6 +187,12 @@ enum AppRemoval {
         guard Bundle.main.bundleIdentifier == domain,
               Bundle.main.bundleURL == applicationURL else {
             throw AppRemovalError.unsafeTarget(domain)
+        }
+        if choice == .obsolete {
+            try cleanObsoleteAppSettings(home: home, domain: domain)
+            AppConstraintRegistry.shared.didCleanObsoleteFields()
+            try ObsoleteSettings.removePreferences(keys: ObsoleteSettings.preferenceKeys, defaults: .standard, domain: domain)
+            return
         }
         if choice == .ratios {
             try removeDisplayRatios(domain: domain)

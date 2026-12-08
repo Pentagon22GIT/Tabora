@@ -92,6 +92,10 @@ final class PlacementWindowIntegrationTests: XCTestCase {
         XCTAssertTrue(try settingsCoversMember())
     }
 
+    func testExcludedAppRemainsVisibleButCannotSnap() throws {
+        try exercisePlacement(threeSlots: false, excludedApp: true)
+    }
+
     func testSelfGestureReassignsHalfAndCancelsCorner() throws {
         try exercisePlacement(threeSlots: false, reassign: true)
         try exercisePlacement(threeSlots: true, reassign: true)
@@ -234,7 +238,7 @@ final class PlacementWindowIntegrationTests: XCTestCase {
         }
     }
 
-    private func exercisePlacement(threeSlots: Bool, externalCandidateOnOtherDisplay: Bool? = nil, constrained: Bool = false, overlapping: Bool = false, cancelPartial: Bool = false, candidatesExhausted: Bool = false, subdivision: SnapZone? = nil, stageDrag: Bool = false, ownSlot: Bool = false, wideMinimum: Bool = false, movePeerBeforeExchange: Bool = false, combinedExchange: Bool = false, maximizeMemberInput: SnapInput? = nil, reassign: Bool = false, maximumWidth: Bool = false, freelyResizable: Bool = false, recordedMaximum: Bool = false, measuresBounds: Bool = false, partialDeparture: Bool = false, ordinaryCorner: Bool = false, knownExternalMinimum: Bool = false, initialLeftWidthFraction: CGFloat? = nil, fixedStyle: String? = nil) throws {
+    private func exercisePlacement(threeSlots: Bool, externalCandidateOnOtherDisplay: Bool? = nil, constrained: Bool = false, overlapping: Bool = false, cancelPartial: Bool = false, candidatesExhausted: Bool = false, subdivision: SnapZone? = nil, stageDrag: Bool = false, ownSlot: Bool = false, wideMinimum: Bool = false, movePeerBeforeExchange: Bool = false, combinedExchange: Bool = false, maximizeMemberInput: SnapInput? = nil, reassign: Bool = false, maximumWidth: Bool = false, freelyResizable: Bool = false, recordedMaximum: Bool = false, measuresBounds: Bool = false, partialDeparture: Bool = false, ordinaryCorner: Bool = false, knownExternalMinimum: Bool = false, initialLeftWidthFraction: CGFloat? = nil, fixedStyle: String? = nil, excludedApp: Bool = false) throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility required") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -400,9 +404,6 @@ final class PlacementWindowIntegrationTests: XCTestCase {
                 registry.applyExplicitMeasurement([.minWidth: freelyResizable ? actualMinimum : savedWidth, .minHeight: 160],
                     identity: candidateApp.identity, displayName: candidateApp.displayName)
             }
-            if knownExternalMinimum {
-                registry.setPermission(.allowed, for: candidateApp.identity)
-            }
             let originalRecord = registry.record(for: candidateApp.identity)
             settings.constraintRecordingPromptsEnabled = freelyResizable
             settings.assistLayoutSwitchingEnabled = false
@@ -497,7 +498,7 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             XCTAssertTrue(controller.picker.isVisible)
             XCTAssertEqual(controller.activeSession, session)
             XCTAssertEqual(controller.windowService.windowServerFrame(windows[0]), initial)
-            registry.deleteRecord(identity: app.identity)
+            try registry.deleteApps([app.identity])
             card.performClick(nil)
             let deadline = Date().addingTimeInterval(8)
             while controller.activeSession?.occupiedZones[.bottomLeft] != windows[1].stableIdentity && Date() < deadline {
@@ -580,6 +581,25 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             group = try XCTUnwrap(controller.explicitGroupStore.reconcileAfterLayoutMutation(
                 preferredMemberID: windows[0].stableIdentity, displayID: display,
                 placements: placements, detachedConnections: []))
+        }
+        if excludedApp {
+            let app = try XCTUnwrap(controller.resolveAppConstraintIdentity(for: windows[0]))
+            let installation = try XCTUnwrap(NSRunningApplication(processIdentifier: windows[0].pid)?.bundleURL)
+            XCTAssertEqual(AppConstraintIdentityResolver().resolve(bundleURL: installation)?.identity, app.identity)
+            try registry.registerApp(identity: app.identity, displayName: app.displayName)
+            try registry.setExcluded(true, for: app.identity)
+            controller.appExclusionsDidChange()
+            XCTAssertNil(controller.explicitGroupStore.group(id: group.id))
+            XCTAssertTrue(controller.lockedPlacements.isEmpty)
+            for input in [SnapInput.drag, .gesture, .shortcut, .menu, .assist] {
+                XCTAssertTrue(perform(windows[0], .maximize, success: false, input: input))
+            }
+            XCTAssertEqual(controller.windowService.windowServerFrame(windows[0]), windows[0].frame)
+            XCTAssertTrue(controller.windowService.windowOcclusionSnapshot().contains { $0.pid == windows[0].pid })
+            try registry.setExcluded(false, for: app.identity)
+            controller.appExclusionsDidChange()
+            XCTAssertTrue(perform(windows[0], .maximize))
+            return
         }
         if let maximizeMemberInput {
             func assertMaximized(_ window: ManagedWindow, target: CGRect, line: UInt = #line) throws {
@@ -861,7 +881,7 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             // Existing evidence cannot authorize a speculative new split.
             perform(windows[0].replacingFrame(source), .rightHalf, success: false)
             verifyOriginalPlacement()
-            registry.deleteRecord(identity: app.identity)
+            try registry.deleteApps([app.identity])
             // Force a lifecycle change between AX application and structural commit.
             perform(windows[0].replacingFrame(source), .rightHalf, success: false, duringPlacement: {
                 controller.explicitGroupStore.suspendForSpaceTransition()

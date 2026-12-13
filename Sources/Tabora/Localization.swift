@@ -76,18 +76,22 @@ private final class LocalizationLanguageState: @unchecked Sendable {
     func set(_ language: AppLanguage) { lock.lock(); defer { lock.unlock() }; value = language }
 }
 
-enum WindowControlPermissionText: String, CaseIterable {
-    case openSettings = "menu.open_accessibility"
-    case setup = "setup.permissions"
-    case gestureUnavailable = "settings.gesture.unavailable"
-
+enum WindowControlPermissionText {
     static let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
-    func key(forOSMajor major: Int) -> String {
-        major >= 27 ? rawValue + ".device_control" : rawValue
+    static func nameKey(for version: OperatingSystemVersion) -> String {
+        if version.majorVersion < 27 { return "guide.access" }
+        if version.majorVersion == 27 && version.minorVersion < 3 { return "guide.device" }
+        return "guide.override"
     }
 
-    var key: String { key(forOSMajor: ProcessInfo.processInfo.operatingSystemVersion.majorVersion) }
+    static var gestureUnavailable: String {
+        switch nameKey(for: ProcessInfo.processInfo.operatingSystemVersion) {
+        case "guide.access": return "settings.gesture.unavailable"
+        case "guide.device": return "settings.gesture.unavailable.device_control"
+        default: return "guide.gesture_error"
+        }
+    }
 }
 
 enum L10n {

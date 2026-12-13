@@ -4,7 +4,7 @@
 
 ## アプリケーション起動と設定
 
-- `AppMain.swift` はメニューバーアプリのライフサイクル、メニューコマンド、グローバルショートカット登録、更新リンクの表示、Accessibility設定への導線を管理します。
+- `AppMain.swift` はメニューバーアプリのライフサイクル、メニューコマンド、グローバルショートカット登録、更新リンクの表示、初回と個別ガイドの起動を管理します。
 - `AppSettings.swift` は現在のアプリの `UserDefaults.standard` domainへユーザー設定を保存し、`ServiceManagement` を使ってログイン項目登録を管理します。
 - `Localization.swift` は対応言語、初回言語決定、保存、resource bundle解決、日本語fallbackを一つの境界へ集約します。初回だけシステムの最優先言語を参照し、以後は保存した`appLanguage`を使用します。不正値とresource欠落は日本語へfail closedします。
 - `ConstraintStore.swift` はアプリ別App Constraint recordをschema version付きJSONとしてApplication SupportのBundle ID別directoryへatomic writeします。Official / Community間でrecordを暗黙共有せず、record単位でvalidationして1 recordの破損を他recordの消失へ波及させません。
@@ -154,7 +154,14 @@ Taboraは独立した低頻度Recovery watchdogを維持します。Recoveryはl
 
 ## 初回案内とデータ削除
 
-`InstallationLifecycle` はローカライズが既定値を保存する前に初回状態を判定する。初回は `InitialSetupWindowController` の完了後にcontrollerを生成・開始する。更新時は初回セットアップを繰り返さない。`AppInformationNotice` が重要な案内の版を独立して管理し、未表示の版だけを案内する。これは同意の要求ではなく、ボタンと閉じる操作のどちらでも表示履歴を保存して通常起動へ進む。設定からの読み返しは履歴や権限を書き換えない。
+`InstallationLifecycle` は言語の保存前に初回状態を判定します。完了記録がなくても、同一エディションの設定または制約ファイルが残っていれば既存利用として扱います。明示的に未完了の場合は初回を継続します。`AppInformationNotice` は独立して重要な案内の改訂番号を管理します。未確認の案内を閉じると表示履歴を保存し、通常起動へ進みます。設定からの読み返しでは履歴や権限を変更しません。
+
+- macOS 26以降の初回は `SetupGuide` と `SetupGuideView` を使います。通常の配置処理はガイドを終えてから開始します。旧OSの初回、更新案内、案内の読み返しには `InitialSetupWindowController` を使います。
+- 初回の中断時は `SetupProgress` に表示言語・選択状態・ステップを保存します。適用前はウィンドウ操作権限とサイズ制約の候補を再評価します。適用後は画面収録の案内または最終画面だけを復元し、ログイン項目や制約を再登録しません。最終画面表示時に完了を記録し、進捗と初回の復帰先を消します。
+- 一般設定からの起動では `singlePanel` に対象を指定し、ほかの項目への遷移と初回選択の保存を禁止します。`SetupSystemPanel` はシステム設定のウィンドウ座標を使い、必要に応じて設定ウィンドウを一時移動します。ガイド終了時にユーザーが位置を変えていなければ戻します。タイル表示とMission Controlのスイッチは読み取り専用です。
+- 画面収録の許可要求前に `RecordingReturn` で復帰先を保存します。初回は完了画面、一般設定からは一般画面へ戻ります。アプリ終了時のウィンドウ終了通知で復帰先を消さず、ユーザーによるガイドの終了と区別します。
+- `SetupSizePreset.all` の候補は署名とBundle IDを検証し、未登録のアプリだけを提示します。`registerSizes` は選択した最小幅・高さを通常の確定値として一括保存し、保存時点ですでに登録済みのアプリを除外します。プリセット専用の保存形式はありません。
+
 
 `ActiveWindowObserver` は最前面アプリのフォーカス通知と管理中ウィンドウの破棄通知を、PIDごとの同じAXObserverへ集約する。破棄通知は登録したAX要素と現在のplacementを照合し、既存のgroup retirementへ渡す。画像非表示はWindowServerの再列挙を待たない。
 

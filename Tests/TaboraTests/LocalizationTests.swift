@@ -80,17 +80,45 @@ final class LocalizationTests: XCTestCase {
     }
 
     func testWindowControlPermissionNamesAcrossOSVersions() throws {
-        for language in languages {
-            let table = try localizationTable(language: language, name: "Localizable")
-            for item in WindowControlPermissionText.allCases {
-                let old = try XCTUnwrap(table[item.key(forOSMajor: 26)])
-                let new = try XCTUnwrap(table[item.key(forOSMajor: 27)])
-                XCTAssertNotEqual(old, new)
-                XCTAssertEqual(table[item.key(forOSMajor: 28)], new)
+        for (major, minor, key) in [(13, 0, "guide.access"), (15, 6, "guide.access"),
+                                    (26, 5, "guide.access"), (27, 0, "guide.device"),
+                                    (27, 2, "guide.device"), (27, 3, "guide.override"),
+                                    (28, 0, "guide.override")] {
+            let os = OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)
+            XCTAssertEqual(WindowControlPermissionText.nameKey(for: os), key)
+            XCTAssertEqual(SetupGuide.supported(on: os), major >= 26)
+            for language in languages {
+                let table = try localizationTable(language: language, name: "Localizable")
+                XCTAssertNotNil(table[key])
             }
         }
-        XCTAssertEqual(L10n.text(WindowControlPermissionText.openSettings.key(forOSMajor: 27), language: .japanese),
-                       "デバイスの制御を開く")
+        XCTAssertEqual(L10n.text("guide.override", language: .japanese), "システムとアプリの保護の上書き")
+        XCTAssertEqual(L10n.text("guide.open", language: .japanese), "システム設定を開く")
+    }
+
+    func testGuideNamesRunningEditionAndMatchesManagementLabel() {
+        for language in AppLanguage.allCases {
+            let management = L10n.text("settings.category.constraints", language: language)
+            XCTAssertTrue(L10n.text("guide.presets", language: language).contains(management), language.rawValue)
+            for key in ["guide.allow", "guide.add"] {
+                for edition in ["Tabora", "Tabora Community"] {
+                    let instruction = L10n.format(key, edition, language: language)
+                    XCTAssertTrue(instruction.contains(edition), "\(language) \(key)")
+                    XCTAssertFalse(instruction.contains("%@"))
+                }
+            }
+        }
+    }
+
+    func testGuideUsesSettingsDisplayCoordinates() {
+        for offset in [CGPoint.zero, CGPoint(x: -3440, y: -600), CGPoint(x: 1200, y: 1440)] {
+            let area = CGRect(origin: offset, size: CGSize(width: 3440, height: 1400))
+            let settings = CGRect(x: offset.x + 1248, y: offset.y + 380, width: 740, height: 625)
+            let guide = SetupSystemPanel.guideFrame(beside: settings, area: area, width: 344)
+            XCTAssertEqual(guide.minX, settings.maxX + 8)
+            XCTAssertEqual(guide.maxY, settings.maxY)
+            XCTAssertTrue(area.contains(guide))
+        }
     }
 
     func testPermissionDescriptionsExistInEveryLanguage() throws {

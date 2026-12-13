@@ -329,6 +329,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
                 let toggle = try XCTUnwrap(inclusionSwitches().first)
                 toggle.state = state
                 XCTAssertTrue(toggle.control.sendAction(toggle.control.action, to: toggle.control.target))
+                XCTAssertTrue(inclusionSwitches().first?.control === toggle.control)
                 XCTAssertEqual(inclusionSwitches().first?.state, state)
             }
             try setInclusion(.off)
@@ -574,6 +575,40 @@ final class NativeWindowIntegrationTests: XCTestCase {
         XCTAssertTrue(selected.showsPreview)
         table.selectRowIndexes(IndexSet(integer: categories[0]), byExtendingSelection: false)
         check(0)
+    }
+
+    func testGeneralAppearanceChangesInTheSameWindow() throws {
+        _ = NSApplication.shared
+        let controller = SettingsWindowController()
+        let window = try XCTUnwrap(controller.window)
+        let root = try XCTUnwrap(window.contentView)
+        window.animationBehavior = .none
+        window.orderFront(nil)
+        defer { window.close() }
+        let row = try XCTUnwrap(descendants(root).compactMap { $0 as? SettingsRow }.first)
+        for name in [NSAppearance.Name.aqua, .darkAqua, .aqua] {
+            window.appearance = NSAppearance(named: name)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+            root.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            let buttons = descendants(root).compactMap { $0 as? NSButton }
+            let actions = ["applyLanguage", "openControl", "openRecording", "resetState", "showRemoval"]
+            let toggle = try XCTUnwrap(descendants(root).compactMap { $0 as? NSSwitch }.first)
+            let edge = toggle.convert(toggle.bounds, to: root).maxX
+            for action in actions {
+                let button = try XCTUnwrap(buttons.first { $0.action == NSSelectorFromString(action) })
+                XCTAssertEqual(button.convert(button.bounds, to: root).maxX, edge, accuracy: 2, action)
+            }
+            let bitmap = try XCTUnwrap(row.bitmapImageRepForCachingDisplay(in: row.bounds))
+            row.cacheDisplay(in: row.bounds, to: bitmap)
+            let color = try XCTUnwrap(bitmap.colorAt(x: 14, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(color.brightnessComponent < 0.5, name == .darkAqua)
+            if let folder = ProcessInfo.processInfo.environment["TABORA_UI_SNAPSHOT_DIR"] {
+                let image = NSBitmapImageRep(cgImage: try observedImage(CGWindowID(window.windowNumber)))
+                let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
+                try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("general-\(name.rawValue).png"))
+            }
+        }
     }
 
     func testSettingsDescriptionsFitInEveryLanguageAndCategory() throws {
@@ -1105,6 +1140,183 @@ final class NativeWindowIntegrationTests: XCTestCase {
                    let png = NSBitmapImageRep(cgImage: pixels).representation(using: .png, properties: [:]) {
                     try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("information-\(language.rawValue).png"))
                 }
+            }
+        }
+    }
+
+    @MainActor
+    func testGeneralOpensOnlyIndividualGuides() throws {
+        _ = NSApplication.shared
+        guard SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion) else {
+            throw XCTSkip("Individual guides require macOS 26")
+        }
+        let controller = SettingsWindowController()
+        defer { controller.close() }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        let buttons = descendants(root).compactMap { $0 as? NSButton }
+        XCTAssertFalse(buttons.contains { $0.action == NSSelectorFromString("reopenGuide") })
+        var requested: SetupPanel?
+        controller.onShowGuide = { requested = $0 }
+        for (action, panel) in [("openControl", SetupPanel.control), ("openRecording", .recording), ("desktopGuide", .desktop)] {
+            let button = try XCTUnwrap(buttons.first { $0.action == NSSelectorFromString(action) })
+            button.performClick(nil)
+            XCTAssertEqual(requested, panel)
+            let defaults = MemoryInstallationDefaults()
+            let guide = SetupGuide(panel: panel, migrationAvailable: false, defaults: defaults)
+            XCTAssertEqual(guide.stage, panel.stage)
+            XCTAssertFalse(guide.firstRun)
+            XCTAssertNil(SetupGuideView(guide: guide).previous)
+            XCTAssertTrue(guide.installed.isEmpty)
+            guide.go(.options)
+            guide.completeChoices()
+            XCTAssertEqual(guide.stage, panel.stage)
+            XCTAssertTrue(defaults.values.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testSetupGuideCompletesOnArrivalAfterRecordingRestart() throws {
+        _ = NSApplication.shared
+        let defaults = MemoryInstallationDefaults()
+        defaults.set(false, forKey: InstallationLifecycle.completionKey)
+        SetupProgress(stage: .recording, language: .english, wantsCapture: true, login: false,
+                      gestures: false, migration: false, selected: []).save(in: defaults)
+        RecordingReturn.guide.save(in: defaults)
+        var completions = 0
+        func openedGuide() throws -> (SetupGuide, NSWindow) {
+            let guide = SetupGuide(migrationAvailable: false, defaults: defaults)
+            guide.onComplete = { completions += 1 }
+            guide.show()
+            let window = try XCTUnwrap(NSApp.windows.first { $0.delegate === guide })
+            XCTAssertTrue(window.isVisible)
+            XCTAssertEqual(guide.stage, .finish)
+            XCTAssertTrue(guide.wantsCapture)
+            XCTAssertEqual(window.level, .normal)
+            return (guide, window)
+        }
+
+        let (old, window) = try openedGuide()
+        old.prepareForTermination()
+        window.close()
+        XCTAssertEqual(completions, 0)
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
+        XCTAssertNil(SetupProgress.load(in: defaults))
+        XCTAssertFalse(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora.community", defaults: defaults))
+
+        // Legacy builds marked completion before requesting capture.
+        RecordingReturn.guide.save(in: defaults)
+        let (restored, restoredWindow) = try openedGuide()
+        restored.finish()
+        XCTAssertFalse(restoredWindow.isVisible)
+        XCTAssertEqual(completions, 1)
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
+
+        RecordingReturn.guide.save(in: defaults)
+        let (_, dismissed) = try openedGuide()
+        dismissed.performClose(nil)
+        XCTAssertEqual(completions, 2)
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
+    }
+
+    @MainActor
+    func testSetupCloseKeepsDraftUntilFinalPageEvenWithoutCapture() throws {
+        _ = NSApplication.shared
+        let defaults = MemoryInstallationDefaults()
+        defaults.set(false, forKey: InstallationLifecycle.completionKey)
+        var interruptions = 0, completions = 0
+        let first = SetupGuide(migrationAvailable: false, defaults: defaults)
+        first.onInterrupt = { interruptions += 1 }
+        first.show()
+        first.language = .korean
+        first.gestures = true
+        first.wantsCapture = false
+        first.selected = []
+        first.go(.options)
+        try XCTUnwrap(NSApp.windows.first { $0.delegate === first }).performClose(nil)
+        XCTAssertEqual(interruptions, 1)
+        XCTAssertTrue(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
+        let draft = try XCTUnwrap(SetupProgress.load(in: defaults))
+        XCTAssertEqual(draft.stage, .options)
+        XCTAssertEqual(draft.destination(trusted: false, hasCandidates: true, recordingReturn: false), .permission)
+        XCTAssertEqual(draft.destination(trusted: true, hasCandidates: true, recordingReturn: false), .options)
+        let resumed = SetupGuide(migrationAvailable: false, defaults: defaults)
+        resumed.show()
+        XCTAssertEqual(resumed.language, .korean)
+        XCTAssertTrue(resumed.gestures)
+        XCTAssertTrue(resumed.selected.isEmpty)
+        XCTAssertFalse(resumed.wantsCapture)
+        let resumedWindow = try XCTUnwrap(NSApp.windows.first { $0.delegate === resumed })
+        resumed.prepareForTermination()
+        resumedWindow.close()
+        SetupProgress(stage: .finish, language: .korean, wantsCapture: false, login: false,
+                      gestures: true, migration: false, selected: []).save(in: defaults)
+        let final = SetupGuide(migrationAvailable: false, defaults: defaults)
+        final.onComplete = { completions += 1 }
+        final.show()
+        XCTAssertEqual(final.stage, .finish)
+        XCTAssertFalse(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
+        XCTAssertNil(SetupProgress.load(in: defaults))
+        try XCTUnwrap(NSApp.windows.first { $0.delegate === final }).performClose(nil)
+        XCTAssertEqual(completions, 1)
+    }
+
+    @MainActor
+    func testSetupGuideAdaptsToAppearanceWithoutOpeningSystemSettings() throws {
+        _ = NSApplication.shared
+        let guide = SetupGuide(migrationAvailable: true)
+        let finder = try XCTUnwrap(guide.installed.first { $0.identity.bundleIdentifier == "com.apple.finder" })
+        XCTAssertEqual(guide.selected, [finder.id])
+        let host = NSHostingView(rootView: SetupGuideView(guide: guide))
+        host.sizingOptions = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 636, height: 622),
+                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.titlebarAppearsTransparent = true
+        window.animationBehavior = .none
+        window.center()
+        window.orderFront(nil)
+        defer { window.close() }
+        for language in AppLanguage.allCases {
+            guide.language = language
+            for stage in [SetupStage.welcome, .permission, .control, .desktop, .options, .sizes, .recording, .finish] {
+                guide.stage = stage
+                window.setContentSize(stage.panel == nil ? NSSize(width: 636, height: 622) : NSSize(width: 344, height: 610))
+                for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                    window.appearance = NSAppearance(named: appearance)
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.06))
+                    host.layoutSubtreeIfNeeded()
+                    window.displayIfNeeded()
+                    let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+                    host.cacheDisplay(in: host.bounds, to: bitmap)
+                    let color = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 30)?.usingColorSpace(.sRGB))
+                    XCTAssertEqual(color.brightnessComponent < 0.5, appearance == .darkAqua, "\(language) \(stage)")
+                    if let folder = ProcessInfo.processInfo.environment["TABORA_UI_SNAPSHOT_DIR"] {
+                        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                        let prefix = language == .japanese ? "" : language.rawValue + "-"
+                        try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(prefix)\(stage)-\(appearance.rawValue).png"))
+                    }
+                }
+            }
+        }
+    }
+
+    func testSetupLayoutWithTilingHintOnMacOS15() throws {
+        _ = NSApplication.shared
+        for language in AppLanguage.allCases {
+            let controller = InitialSetupWindowController(language: language, osMajor: 15)
+            let window = try XCTUnwrap(controller.window)
+            defer { window.close() }
+            controller.perform(NSSelectorFromString("advance"))
+            let root = try XCTUnwrap(window.contentView)
+            root.layoutSubtreeIfNeeded()
+            let stack = try XCTUnwrap(root.subviews.first as? NSStackView)
+            let footer = try XCTUnwrap(root.subviews.last)
+            XCTAssertTrue(stack.arrangedSubviews.contains { ($0 as? NSButton)?.action == NSSelectorFromString("openDesktop") })
+            XCTAssertGreaterThanOrEqual(stack.frame.minY, footer.frame.maxY + 19)
+            for field in stack.arrangedSubviews.compactMap({ $0 as? NSTextField }) {
+                let size = try XCTUnwrap(field.cell).cellSize(forBounds: CGRect(x: 0, y: 0, width: field.bounds.width, height: 10000))
+                XCTAssertGreaterThanOrEqual(field.bounds.height + 1, size.height)
             }
         }
     }

@@ -6,6 +6,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var applicationHasStarted = false
     private var needsInitialSetup = false
     private var needsAppInformationNotice = false
+    private var guide: SetupGuide?
     private var setupWindow: InitialSetupWindowController?
     private var statusItem: NSStatusItem!
     private lazy var controller = SnapController()
@@ -16,6 +17,10 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var settingsWindowIsVisible = false
     private lazy var settingsWindow: SettingsWindowController = {
         let controller = SettingsWindowController()
+        controller.onShowGuide = { [weak self] panel in
+            MainActor.assumeIsolated { self?.showGuide(panel: panel) }
+        }
+        controller.onResetState = { [weak self] in self?.controller.reset() }
         controller.gestureRegistrationPending = { [weak self] in
             self?.controller.retryGestureRegistration != nil
         }
@@ -89,6 +94,11 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
 
+        if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion),
+           needsInitialSetup || RecordingReturn.pending() == .guide {
+            showGuide()
+            return
+        }
         if needsInitialSetup || needsAppInformationNotice {
             let setup = InitialSetupWindowController(
                 presentation: needsInitialSetup ? .initialSetup : .informationUpdate
@@ -103,6 +113,27 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         startApplication()
+    }
+
+    @MainActor private func showGuide(panel: SetupPanel? = nil) {
+        if let guide { guide.show(); return }
+        if panel != nil {
+            settingsWindow.window?.orderOut(nil)
+            controller.setApplicationUIVisible(true)
+        }
+        let setup = SetupGuide(panel: panel, migrationAvailable: panel == nil && controller.groupSpaceMigrationRuntimeStatus.isAvailable)
+        guide = setup
+        setup.onInterrupt = { NSApp.terminate(nil) }
+        setup.onComplete = { [weak self] in
+            guard let self else { return }
+            self.guide = nil
+            if panel == nil { self.startApplication() }
+            else {
+                self.controller.setApplicationUIVisible(false)
+                self.settingsWindow.show()
+            }
+        }
+        setup.show()
     }
 
     private func startApplication() {
@@ -153,9 +184,14 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         ) { [weak self] _ in self?.configureShortcuts() }
         controller.start()
         configureGesture()
+        if RecordingReturn.pending() == .general {
+            settingsWindow.show()
+            RecordingReturn.general.clear()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        guide?.prepareForTermination()
         if let settingsObserver { NotificationCenter.default.removeObserver(settingsObserver) }
         gestures.stop()
         if let gestureObserver { NotificationCenter.default.removeObserver(gestureObserver) }
@@ -181,18 +217,13 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: L10n.text("zone.maximize"), action: #selector(maximize), keyEquivalent: "").representedObject = ShortcutAction.maximize
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("command.restore_last"), action: #selector(restoreLast), keyEquivalent: "").representedObject = ShortcutAction.restoreLast
-        menu.addItem(withTitle: L10n.text("menu.clear_locks"), action: #selector(clearLocks), keyEquivalent: "")
-        menu.addItem(.separator())
-        menu.addItem(
-            withTitle: L10n.text("menu.detach_window"),
-            action: #selector(detachFocusedWindowFromGroup),
-            keyEquivalent: ""
-        )
+        let groups = NSMenu()
+        groups.addItem(withTitle: L10n.text("menu.detach_window"), action: #selector(detachFocusedWindowFromGroup), keyEquivalent: "").target = self
+        groups.addItem(withTitle: L10n.text("menu.clear_locks"), action: #selector(clearLocks), keyEquivalent: "").target = self
+        menu.addItem(withTitle: L10n.text("guide.groups"), action: nil, keyEquivalent: "").submenu = groups
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.check_updates"), action: #selector(checkForUpdates), keyEquivalent: "")
         menu.addItem(withTitle: L10n.text("menu.settings"), action: #selector(openSettings), keyEquivalent: ",")
-        menu.addItem(withTitle: L10n.text(WindowControlPermissionText.openSettings.key), action: #selector(openAccessibilitySettings), keyEquivalent: "").toolTip = L10n.text(WindowControlPermissionText.setup.key)
-        menu.addItem(withTitle: L10n.text("menu.reset_state"), action: #selector(resetState), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: L10n.text("menu.quit"), action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
@@ -201,6 +232,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.first?.title = L10n.text(controller.isEnabled ? "menu.pause" : "menu.resume")
         Self.updateShortcutHints(in: menu, bindings: AppSettings.shared.shortcuts)
     }
 
@@ -313,19 +345,11 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func detachFocusedWindowFromGroup() {
         controller.detachFocusedWindowFromExplicitGroup()
     }
-    @objc private func openSettings() { settingsWindow.show() }
+    @MainActor @objc private func openSettings() { if let guide { guide.show() } else { settingsWindow.show() } }
 
     @objc private func checkForUpdates() {
         guard let url = URL(string: "https://github.com/Pentagon22GIT/Tabora/releases/latest") else { return }
         NSWorkspace.shared.open(url)
-    }
-
-    @objc private func openAccessibilitySettings() {
-        NSWorkspace.shared.open(WindowControlPermissionText.settingsURL)
-    }
-
-    @objc private func resetState() {
-        controller.reset()
     }
 
     @objc private func quit() {

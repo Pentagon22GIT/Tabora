@@ -20,6 +20,37 @@ final class AppConstraintTests: XCTestCase {
         ))
     }
 
+    func testSetupSizePresetsHaveUniqueApplicationsAndValidMinima() {
+        let presets = SetupSizePreset.all
+        XCTAssertEqual(Set(presets.map { $0.bundleID }).count, presets.count)
+        for preset in presets {
+            XCTAssertFalse(preset.bundleID.isEmpty)
+            for value in [preset.width, preset.height] {
+                XCTAssertTrue(value.isFinite && value > 0, preset.bundleID)
+            }
+        }
+    }
+
+    func testSetupRegistersOrdinaryMinimaWithoutOverwritingRecords() throws {
+        let registry = registry()
+        let app = SetupApplication(identity: identity(), name: "Example", minimum: CGSize(width: 499, height: 280), icon: NSImage())
+        try registry.registerSizes([])
+        XCTAssertTrue(registry.records.isEmpty)
+        try registry.registerSizes([app, app])
+        XCTAssertEqual(registry.records.count, 1)
+        let record = try XCTUnwrap(registry.record(for: app.identity))
+        XCTAssertEqual(record.knownValue(for: .minWidth), 499)
+        XCTAssertEqual(record.knownValue(for: .minHeight), 280)
+        XCTAssertNil(record.knownValue(for: .maxHeight))
+        try registry.setExcluded(true, for: app.identity)
+        try registry.clearSizes(for: app.identity)
+        let generation = registry.generation
+        try registry.registerSizes([app])
+        XCTAssertEqual(registry.generation, generation)
+        XCTAssertEqual(registry.record(for: app.identity)?.snapExcluded, true)
+        XCTAssertNil(registry.record(for: app.identity)?.knownValue(for: .minWidth))
+    }
+
     private func rejection(
         identity: AppConstraintIdentity,
         bound: AppConstraintBound,

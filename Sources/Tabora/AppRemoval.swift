@@ -26,8 +26,10 @@ enum ObsoleteSettings {
 enum AppRemovalError: Error, LocalizedError {
     case unsafeTarget(String)
     case operation(String, Int32)
+    case loginItem(Error)
     var errorDescription: String? {
         switch self {
+        case .loginItem(let cause): return L10n.text("cleanup.login_error") + "\n" + cause.localizedDescription
         case .unsafeTarget(let path): return L10n.format("cleanup.unsafe_target", path)
         case .operation(let path, let code): return L10n.format("cleanup.operation_error", path, Int(code))
         }
@@ -179,6 +181,19 @@ enum AppRemoval {
         guard defaults.synchronize() else { throw AppRemovalError.operation(domain, EIO) }
     }
 
+    // Resolve login registration before deleting any preference or record.
+    // The OS owns capture and control permissions; neither gates this operation.
+    static func removeLoginItemIfNeeded(_ choice: AppRemovalChoice,
+                                        service: LoginItemService = SMAppService.mainApp) throws {
+        switch choice {
+        case .settings, .everything:
+            do { try LoginItem.setEnabled(false, service: service) }
+            catch { throw AppRemovalError.loginItem(error) }
+        case .obsolete, .constraints, .ratios:
+            break
+        }
+    }
+
     static func perform(_ choice: AppRemovalChoice, domain: String, applicationURL: URL) throws {
         let home = FileManager.default.homeDirectoryForCurrentUser
         try validateDomain(domain)
@@ -204,14 +219,7 @@ enum AppRemoval {
         if choice != .settings {
             try removeConstraints(home: home, domain: domain, dryRun: true)
         }
-        if choice != .constraints {
-            // Login-at-launch is a setting too: resetting preferences must not
-            // leave an OS-owned automatic launch registration behind.
-            // requiresApproval also represents a registration that must be removed.
-            if SMAppService.mainApp.status != .notRegistered {
-                try SMAppService.mainApp.unregister()
-            }
-        }
+        try removeLoginItemIfNeeded(choice)
         if choice != .settings { try removeConstraints(home: home, domain: domain) }
         if choice != .constraints {
             try resetPreferences(domain: domain, preservingInstallationState: choice == .settings)

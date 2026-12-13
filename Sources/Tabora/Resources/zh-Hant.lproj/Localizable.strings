@@ -52,7 +52,7 @@
 
 "settings.general.launch_at_login" = "登入時打開 Tabora";
 "settings.general.show_window_previews" = "使用視窗影像作為預覽";
-"settings.general.preview_note" = "需要螢幕錄製權限。關閉後，預覽會顯示 App 圖像。";
+"settings.general.preview_note" = "在下方允許「螢幕錄製」後即可使用此開關。關閉時顯示 App 圖像。";
 "settings.general.window_movement" = "視窗配置";
 "settings.general.restore_size.checkbox" = "移動時回復貼齊前的大小";
 "settings.general.linked_resize.checkbox" = "同時調整分割視窗大小";
@@ -229,6 +229,7 @@
 "cleanup.cancel" = "取消";
 "cleanup.confirm" = "確認並結束";
 "cleanup.error" = "無法完成刪除";
+"cleanup.login_error" = "無法移除登入項目。Tabora 將結束，設定和 App 管理記錄均已保留。請在系統設定中檢查登入項目。";
 "cleanup.failure_note" = "部分步驟可能已完成。不會自動重試，App 將停止並結束。";
 "cleanup.busy" = "請等待視窗操作、尺寸測量或還原完成後再刪除資料。";
 

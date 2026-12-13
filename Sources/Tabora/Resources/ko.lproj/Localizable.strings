@@ -52,7 +52,7 @@
 
 "settings.general.launch_at_login" = "로그인 시 Tabora 열기";
 "settings.general.show_window_previews" = "미리보기에 창 이미지 사용";
-"settings.general.preview_note" = "화면 기록 권한이 필요합니다. 끄면 미리보기에 앱 아이콘이 표시됩니다.";
+"settings.general.preview_note" = "아래에서 화면 기록을 허용하면 전환할 수 있습니다. 끄면 앱 아이콘이 표시됩니다.";
 "settings.general.window_movement" = "윈도우 배치";
 "settings.general.restore_size.checkbox" = "이동할 때 스냅 전 크기로 복원";
 "settings.general.linked_resize.checkbox" = "분할 윈도우 함께 크기 조절";
@@ -229,6 +229,7 @@
 "cleanup.cancel" = "취소";
 "cleanup.confirm" = "확인 후 종료";
 "cleanup.error" = "삭제를 완료하지 못했습니다";
+"cleanup.login_error" = "로그인 항목을 제거할 수 없어 설정과 앱 관리 기록을 삭제하지 않고 종료합니다. 시스템 설정에서 로그인 항목을 확인하세요.";
 "cleanup.failure_note" = "일부 단계는 완료되었을 수 있습니다. 자동으로 재시도하지 않고 앱을 종료합니다.";
 "cleanup.busy" = "창 작업, 크기 측정 또는 복원이 끝난 후 데이터를 삭제해 주세요.";
 

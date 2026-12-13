@@ -118,6 +118,33 @@ final class NativeWindowIntegrationTests: XCTestCase {
         wait(for: [finished], timeout: 10)
     }
 
+    func testPendingCaptureCheckCannotReactivatePreviewsAfterRemovalStarts() throws {
+        _ = NSApplication.shared
+        let domain = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = AppSettings(defaults: defaults)
+        settings.windowPreviewsEnabled = true
+        let controller = SnapController(settings: settings)
+        controller.isControllerRunning = true
+        let pending = expectation(description: "capture check started")
+        let returned = expectation(description: "capture check returned")
+        let release = DispatchSemaphore(value: 0)
+        controller.reconcilePreviewAccess {
+            pending.fulfill()
+            _ = release.wait(timeout: .now() + 3)
+            returned.fulfill()
+            return true
+        }
+        wait(for: [pending], timeout: 2)
+        XCTAssertTrue(controller.prepareForRemoval())
+        release.signal()
+        wait(for: [returned], timeout: 2)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertFalse(controller.isControllerRunning)
+        XCTAssertFalse(controller.previewAccessGranted)
+    }
+
     func testPickerRevocationReplacesDisplayedPixelsWithoutClosingSelection() throws {
         let app = NSApplication.shared
         let existing = Set(app.windows.map(ObjectIdentifier.init))
@@ -223,6 +250,59 @@ final class NativeWindowIntegrationTests: XCTestCase {
 
     private func descendants(_ view: NSView) -> [NSView] {
         view.subviews + view.subviews.flatMap(descendants)
+    }
+
+    func testGeneralPreviewSwitchRequiresAccessAndNeverRequestsIt() throws {
+        _ = NSApplication.shared
+        let domain = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let settings = AppSettings(defaults: defaults)
+        settings.windowPreviewsEnabled = true
+        var allowed = false
+        let controller = SettingsWindowController(settings: settings, capturePreflight: { allowed })
+        controller.onShowGuide = { _ in XCTFail("Preview switch opened the permission guide") }
+        let window = try XCTUnwrap(controller.window)
+        defer { window.close() }
+        let root = try XCTUnwrap(window.contentView)
+        let preview = try XCTUnwrap(descendants(root).compactMap { $0 as? SettingsSwitch }
+            .first { $0.title == L10n.text("settings.general.show_window_previews") })
+        func activate(_ access: Bool) {
+            allowed = access
+            NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        }
+        XCTAssertFalse(preview.isEnabled)
+        XCTAssertEqual(preview.state, .off)
+        XCTAssertTrue(settings.windowPreviewsEnabled)
+        activate(true)
+        XCTAssertTrue(preview.isEnabled)
+        XCTAssertEqual(preview.state, .on)
+        allowed = false // Revoked between display and click.
+        preview.state = .off
+        XCTAssertTrue(preview.control.sendAction(preview.action, to: preview.target))
+        XCTAssertFalse(preview.isEnabled)
+        XCTAssertTrue(settings.windowPreviewsEnabled)
+        activate(true)
+        preview.state = .off
+        XCTAssertTrue(preview.control.sendAction(preview.action, to: preview.target))
+        XCTAssertFalse(settings.windowPreviewsEnabled)
+        activate(false)
+        XCTAssertFalse(preview.isEnabled)
+        activate(true)
+        XCTAssertEqual(preview.state, .off)
+        allowed = false
+        preview.state = .on
+        XCTAssertTrue(preview.control.sendAction(preview.action, to: preview.target))
+        XCTAssertFalse(preview.isEnabled)
+        XCTAssertEqual(preview.state, .off)
+        XCTAssertFalse(settings.windowPreviewsEnabled)
+        activate(true)
+        preview.state = .on
+        XCTAssertTrue(preview.control.sendAction(preview.action, to: preview.target))
+        XCTAssertTrue(settings.windowPreviewsEnabled)
+        activate(false)
+        XCTAssertFalse(preview.isEnabled)
+        XCTAssertEqual(preview.state, .off)
     }
 
     private func selectGesturePage(_ root: NSView) throws -> [SettingsSwitch] {
@@ -528,21 +608,30 @@ final class NativeWindowIntegrationTests: XCTestCase {
         let rows = descendants(root).compactMap { $0 as? SettingsRow }.filter { $0.onEnter != nil }
         let selected = try XCTUnwrap(rows.last)
         selected.onEnter?()
+        let alternate = try XCTUnwrap(rows.first { $0 !== selected })
+        let selectAlternate = try XCTUnwrap(alternate.onEnter)
+        // AppKit can deliver tracking callbacks directly during deminiaturization.
+        // Keep pointer selection independent of the focus and lifecycle checks.
+        for row in rows { row.onEnter = nil }
         func dispatchFocusEvents() {
             // XCTest drives the run loop but does not dispatch AppKit focus events.
             let deadline = Date().addingTimeInterval(0.75)
             while Date() < deadline {
                 if let event = NSApp.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
-                    // The row was selected explicitly above. A real pointer resting
-                    // over a different row must not select it during this focus test.
-                    if event.type == .mouseEntered || event.type == .mouseExited { continue }
                     NSApp.sendEvent(event)
                 }
             }
         }
-        func check(_ hosts: Int, line: UInt = #line) {
+        func check(_ hosts: Int, running: Bool = true, line: UInt = #line) {
             dispatchFocusEvents()
-            XCTAssertEqual(descendants(root).filter { $0 is NSHostingView<OperationPreview> }.count, hosts, "active=\(NSApp.isActive) key=\(window.isKeyWindow) occlusion=\(window.occlusionState.rawValue)", line: line)
+            let previews = descendants(root).compactMap { $0 as? NSHostingView<OperationPreview> }
+            XCTAssertEqual(previews.count, hosts, line: line)
+            if let preview = previews.first {
+                XCTAssertEqual(preview.rootView.playback.running, running, line: line)
+                XCTAssertTrue(preview.superview?.subviews.contains {
+                    ($0 as? NSTextField)?.stringValue == preview.rootView.title
+                } == true, line: line)
+            }
         }
         dispatchFocusEvents()
         guard NSApp.isActive else {
@@ -553,26 +642,60 @@ final class NativeWindowIntegrationTests: XCTestCase {
                              styleMask: .titled, backing: .buffered, defer: false)
         other.isReleasedWhenClosed = false
         defer { other.close() }
+        let original = try XCTUnwrap(descendants(root).compactMap { $0 as? NSHostingView<OperationPreview> }.first)
         other.makeKeyAndOrderFront(nil)
-        check(0)
+        check(1, running: false)
+        XCTAssertTrue(original.isDescendant(of: root))
+        func frozenFrame() throws -> Data {
+            let image = try XCTUnwrap(original.bitmapImageRepForCachingDisplay(in: original.bounds))
+            original.cacheDisplay(in: original.bounds, to: image)
+            var colors = Set<NSColor>()
+            for y in stride(from: 0, to: image.pixelsHigh, by: 6) {
+                for x in stride(from: 0, to: image.pixelsWide, by: 6) {
+                    if let color = image.colorAt(x: x, y: y), color.alphaComponent > 0.1 {
+                        colors.insert(color)
+                    }
+                }
+            }
+            XCTAssertGreaterThan(colors.count, 2, "The inactive example should not be blank")
+            return try XCTUnwrap(image.representation(using: .png, properties: [:]))
+        }
+        let frame = try frozenFrame()
+        dispatchFocusEvents()
+        XCTAssertEqual(try frozenFrame(), frame)
+        let frozen = original.rootView.playback
+        XCTAssertEqual(frozen.elapsed(at: Date()), frozen.elapsed(at: Date().addingTimeInterval(60)))
         XCTAssertTrue(window.isVisible)
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         check(1)
         XCTAssertTrue(selected.showsPreview)
+        XCTAssertTrue(original.isDescendant(of: root))
         window.miniaturize(nil)
-        check(0)
+        check(1, running: false)
         window.deminiaturize(nil)
         // Restoring an accessory window need not return keyboard focus to its app.
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         check(1)
         XCTAssertTrue(selected.showsPreview)
+        // A new row entry after restoring the window should replace the frozen example.
+        alternate.onEnter = selectAlternate
+        let entry = try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: alternate.convert(NSPoint.zero, to: nil),
+            modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1,
+            trackingNumber: 0, userData: nil))
+        alternate.mouseEntered(with: entry)
+        XCTAssertTrue(alternate.showsPreview)
+        XCTAssertFalse(selected.showsPreview)
+        XCTAssertFalse(original.isDescendant(of: root))
+        check(1)
         window.close()
         check(0)
         controller.show()
         check(1)
-        XCTAssertTrue(selected.showsPreview)
+        XCTAssertTrue(alternate.showsPreview)
         table.selectRowIndexes(IndexSet(integer: categories[0]), byExtendingSelection: false)
         check(0)
     }
@@ -1216,6 +1339,97 @@ final class NativeWindowIntegrationTests: XCTestCase {
         dismissed.performClose(nil)
         XCTAssertEqual(completions, 2)
         XCTAssertNil(RecordingReturn.pending(in: defaults))
+    }
+
+    @MainActor
+    func testDemoTimelineStopsPeriodicUpdates() {
+        _ = NSApplication.shared
+        var clock = DemoClock()
+        var updates = 0
+        func demo(reduce: Bool = false) -> DemoTimeline<Color> {
+            DemoTimeline(playback: clock, reduce: reduce) { _ in
+                updates += 1
+                return Color.blue
+            }
+        }
+        clock.setRunning(true, at: Date())
+        let host = NSHostingView(rootView: demo())
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 160, height: 100),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.animationBehavior = .none
+        window.contentView = host
+        window.center()
+        window.orderFront(nil)
+        defer { window.close() }
+        func periodicUpdates() -> Int {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+            let initial = updates
+            RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+            return updates - initial
+        }
+        XCTAssertGreaterThan(periodicUpdates(), 0)
+        clock.setRunning(false, at: Date())
+        host.rootView = demo()
+        XCTAssertEqual(periodicUpdates(), 0)
+        clock.setRunning(true, at: Date())
+        host.rootView = demo()
+        XCTAssertGreaterThan(periodicUpdates(), 0)
+        host.rootView = demo(reduce: true)
+        XCTAssertEqual(periodicUpdates(), 0)
+    }
+
+    func testSetupDemoExcludesPausedTime() {
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var clock = DemoClock()
+        XCTAssertFalse(clock.running)
+        clock.setRunning(true, at: start)
+        clock.setRunning(false, at: start.addingTimeInterval(2))
+        XCTAssertEqual(clock.elapsed(at: start.addingTimeInterval(600)), 2)
+        clock.setRunning(true, at: start.addingTimeInterval(600))
+        XCTAssertEqual(clock.elapsed(at: start.addingTimeInterval(601)), 3)
+    }
+
+    @MainActor
+    func testSetupDemosPauseWhenGuideLosesFocusOrHides() throws {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApp.finishLaunching()
+        let guide = SetupGuide(migrationAvailable: false, defaults: MemoryInstallationDefaults())
+        guide.show()
+        let window = try XCTUnwrap(NSApp.windows.first { $0.delegate === guide })
+        defer { window.close() }
+        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 160, height: 100),
+                             styleMask: .titled, backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        func dispatchEvents() {
+            let deadline = Date().addingTimeInterval(0.4)
+            while Date() < deadline,
+                  let event = NSApp.nextEvent(matching: .any, until: deadline, inMode: .default, dequeue: true) {
+                NSApp.sendEvent(event)
+            }
+        }
+        dispatchEvents()
+        guard NSApp.isActive else { throw XCTSkip("Guide focus needs foreground access") }
+        XCTAssertFalse(guide.playback.running)
+        guide.go(.options)
+        dispatchEvents()
+        XCTAssertTrue(guide.playback.running)
+        other.makeKeyAndOrderFront(nil)
+        dispatchEvents()
+        XCTAssertTrue(window.isVisible)
+        XCTAssertFalse(guide.playback.running)
+        window.makeKeyAndOrderFront(nil)
+        dispatchEvents()
+        XCTAssertTrue(guide.playback.running)
+        window.orderOut(nil)
+        dispatchEvents()
+        XCTAssertFalse(guide.playback.running)
+        guide.show()
+        dispatchEvents()
+        XCTAssertTrue(guide.playback.running)
+        guide.prepareForTermination()
+        XCTAssertFalse(guide.playback.running)
     }
 
     @MainActor

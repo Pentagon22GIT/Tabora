@@ -383,7 +383,11 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             let alert = NSAlert()
             alert.messageText = L10n.text("cleanup.error")
-            alert.informativeText = error.localizedDescription + "\n\n" + L10n.text("cleanup.failure_note")
+            if case AppRemovalError.loginItem = error {
+                alert.informativeText = error.localizedDescription
+            } else {
+                alert.informativeText = error.localizedDescription + "\n\n" + L10n.text("cleanup.failure_note")
+            }
             alert.runModal()
         }
         NSApplication.shared.terminate(nil)

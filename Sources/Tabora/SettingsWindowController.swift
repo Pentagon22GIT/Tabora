@@ -3,6 +3,7 @@ import AppKit
 import UniformTypeIdentifiers
 import CoreGraphics
 import CoreText
+import ServiceManagement
 import SwiftUI
 
 enum SettingsTitleFont {
@@ -98,7 +99,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var gestureLabels: [NSTextField] = []
     private weak var cursorDistanceTitle: NSTextField?
 
-    private let settings = AppSettings.shared
+    private let settings: AppSettings
+    private let capturePreflight: () -> Bool
     private let experimentalWorkspaceSettings = ExperimentalWorkspaceSettings.shared
     private let scrollView = NSScrollView()
     private let settingsDocumentView = FlippedSettingsDocumentView()
@@ -189,7 +191,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var constraintMeasurementInProgress = false
     private var constraintMeasurementOperationActive = false
 
-    init(constraintRegistry: AppConstraintRegistry = .shared) {
+    init(constraintRegistry: AppConstraintRegistry = .shared, settings: AppSettings = .shared,
+         capturePreflight: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
+        self.settings = settings
+        self.capturePreflight = capturePreflight
         self.constraintRegistry = constraintRegistry
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 880, height: 640),
@@ -233,6 +238,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         selectingApps = false
         selectedApps.removeAll()
         setPreviewActive(false)
+        previewPanel.subviews.forEach { $0.removeFromSuperview() }
+        previewHost = nil
         informationWindow?.close()
         finishRecording()
         constraintMeasurementProgressPanel.dismiss()
@@ -371,8 +378,16 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     @objc private func resetState() { onResetState?() }
 
     @objc private func refreshPermissions() {
+        launchCheckbox.state = settings.launchAtLogin ? .on : .off
         controlStatus.stringValue = L10n.text(AXIsProcessTrusted() ? "guide.allowed" : "guide.unknown")
-        captureStatus.stringValue = L10n.text(CGPreflightScreenCaptureAccess() ? "guide.allowed" : "guide.unknown")
+        updateCaptureControls(allowed: capturePreflight())
+    }
+
+    private func updateCaptureControls(allowed: Bool) {
+        captureStatus.stringValue = L10n.text(allowed ? "guide.allowed" : "guide.unknown")
+        // Mask the saved choice while unavailable. Only the permission row opens Settings.
+        windowPreviewsCheckbox.isEnabled = allowed
+        windowPreviewsCheckbox.state = allowed && settings.windowPreviewsEnabled ? .on : .off
     }
 
     func show() {
@@ -1100,6 +1115,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var previewHeight: NSLayoutConstraint!
     private var previewItems: [PreviewItem] = []
     private var previewActive = false
+    private weak var previewHost: NSHostingView<OperationPreview>?
     private var currentPreview: Int?
 
     private func demo(_ scene: DemoScene, title: String, from first: NSView, in stack: NSStackView) {
@@ -1154,19 +1170,28 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func setPreviewActive(_ active: Bool) {
         guard previewActive != active else { return }
         previewActive = active
-        updatePreviewPanel()
+        if let previewHost {
+            // Keep the caption and SwiftUI state when focus moves elsewhere.
+            previewHost.rootView.playback.setRunning(active, at: Date())
+        } else if active {
+            updatePreviewPanel()
+        }
     }
 
     private func updatePreviewPanel() {
         let index = currentPreview
         previewPanel.subviews.forEach { $0.removeFromSuperview() }
         previewHeight.constant = index == nil ? 0 : 180
-        guard previewActive, let index else { return }
+        previewHost = nil
+        guard let index else { return }
         let item = previewItems[index]
         let caption = NSTextField(labelWithString: item.title)
         caption.font = .systemFont(ofSize: 12, weight: .medium)
         caption.textColor = .secondaryLabelColor
-        let host = NSHostingView(rootView: OperationPreview(scene: item.scene, title: item.title))
+        var playback = DemoClock()
+        playback.setRunning(previewActive, at: Date())
+        let host = NSHostingView(rootView: OperationPreview(scene: item.scene, title: item.title, playback: playback))
+        previewHost = host
         for child in [caption, host] {
             child.translatesAutoresizingMaskIntoConstraints = false
             previewPanel.addSubview(child)
@@ -1240,6 +1265,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             selectedApps.removeAll()
         }
         selectedCategory = category
+        if category == .general { updateCaptureControls(allowed: capturePreflight()) }
         heading.stringValue = category.title
         if category == .tabRecords { refreshConstraintRecords() }
         displayPreview(previewItems.firstIndex { $0.anchor.isDescendant(of: view) })
@@ -1345,7 +1371,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         )
         applyLanguageButton.isEnabled = pendingLanguage != L10n.language
         launchCheckbox.state = settings.launchAtLogin ? .on : .off
-        windowPreviewsCheckbox.state = settings.windowPreviewsEnabled ? .on : .off
         restoreSizeOnMoveCheckbox.state = settings.restoreSnappedWindowSizeOnMove ? .on : .off
         linkedResizeCheckbox.state = settings.linkedResizeEnabled ? .on : .off
         raiseConnectedWindowsOnClickCheckbox.state = settings.raiseConnectedWindowsOnClick
@@ -1974,7 +1999,13 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func toggleLaunchAtLogin() {
         do {
-            try settings.setLaunchAtLogin(launchCheckbox.state == .on)
+            let requested = launchCheckbox.state == .on
+            try settings.setLaunchAtLogin(requested)
+            let status = SMAppService.mainApp.status
+            launchCheckbox.state = status == .enabled ? .on : .off
+            if requested && status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
         } catch {
             launchCheckbox.state = settings.launchAtLogin ? .on : .off
             let alert = NSAlert()
@@ -1985,24 +2016,14 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     @objc private func toggleWindowPreviews() {
+        // Permission may have changed since the window became active.
+        guard windowPreviewsCheckbox.isEnabled, capturePreflight() else {
+            updateCaptureControls(allowed: false)
+            return
+        }
         let enabled = windowPreviewsCheckbox.state == .on
         settings.windowPreviewsEnabled = enabled
-        if enabled {
-            // Preview capture is optional derived presentation. Request Screen
-            // Recording only from this explicit user action; background proxy
-            // maintenance must never surprise the user with a permission request.
-            if !CGPreflightScreenCaptureAccess() {
-                if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion) {
-                    showPanel(.recording)
-                } else {
-                    RecordingReturn.general.save()
-                    _ = CGRequestScreenCaptureAccess()
-                }
-            }
-            refreshPermissions()
-        } else {
-            RecordingReturn.general.clear()
-        }
+        if !enabled { RecordingReturn.general.clear() }
         refresh()
     }
 

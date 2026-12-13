@@ -222,6 +222,21 @@ final class AppConstraintRegistry {
         try saveManagementChanges(next)
     }
 
+    // Commit the user's initial choices together, preserving any existing record.
+    func registerSizes(_ choices: [SetupApplication]) throws {
+        var next = recordsByKey
+        for app in choices where next[app.identity.storageKey] == nil {
+            let bounds: [AppConstraintBound: ConstraintBoundState] = [
+                .minWidth: .known(KnownConstraintValue(value: app.minimum.width, source: .userEdited)),
+                .minHeight: .known(KnownConstraintValue(value: app.minimum.height, source: .userEdited))
+            ]
+            next[app.identity.storageKey] = AppConstraintRecord(
+                identity: app.identity, displayName: app.name, bounds: bounds
+            )
+        }
+        if next.count != recordsByKey.count { try saveManagementChanges(next) }
+    }
+
     func setExcluded(_ excluded: Bool, for identity: AppConstraintIdentity) throws {
         guard var record = record(for: identity), (record.snapExcluded == true) != excluded else { return }
         record.snapExcluded = excluded ? true : nil

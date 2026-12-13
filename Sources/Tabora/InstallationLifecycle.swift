@@ -38,6 +38,27 @@ enum AppInformationNotice {
     }
 }
 
+/// The permission dialog can quit the process before the request returns.
+enum RecordingReturn: String {
+    case guide, general
+
+    private static let key = "resumeAfterRecordingRequest"
+
+    static func pending(in defaults: UserDefaults = .standard) -> Self? {
+        let value = defaults.object(forKey: key)
+        if let legacy = value as? Bool { return legacy ? .guide : nil }
+        return (value as? String).flatMap(Self.init(rawValue:))
+    }
+
+    func save(in defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.key)
+    }
+
+    func clear(in defaults: UserDefaults = .standard) {
+        if Self.pending(in: defaults) == self { defaults.removeObject(forKey: Self.key) }
+    }
+}
+
 enum InstallationPresentation {
     case initialSetup, informationUpdate, review
 }
@@ -47,6 +68,7 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
     private var language: AppLanguage
     private var step = 0
     private let presentation: InstallationPresentation
+    private let showsTilingHint: Bool
     private let defaults: UserDefaults
     private let languagePopup = NSPopUpButton()
     private let login = NSSwitch()
@@ -54,11 +76,13 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
 
     init(language: AppLanguage = AppLanguage.selected(),
          presentation: InstallationPresentation = .initialSetup,
-         defaults: UserDefaults = .standard) {
+         defaults: UserDefaults = .standard,
+         osMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion) {
+        showsTilingHint = osMajor == 15 && presentation == .initialSetup
         self.language = language
         self.presentation = presentation
         self.defaults = defaults
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 540),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: showsTilingHint ? 620 : 540),
                               styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         super.init(window: window)
         window.titleVisibility = .hidden
@@ -138,12 +162,16 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             }
         } else {
             label("setup.options", heading: true)
-            label(WindowControlPermissionText.setup.key)
-            let access = NSButton(title: text(WindowControlPermissionText.openSettings.key), target: self,
+            label("setup.permissions")
+            let access = NSButton(title: text("guide.open"), target: self,
                                   action: #selector(openAccessibility))
             access.bezelStyle = .rounded
             stack.addArrangedSubview(access)
             stack.setCustomSpacing(24, after: access)
+            if showsTilingHint {
+                label("guide.tiling")
+                stack.addArrangedSubview(NSButton(title: text("guide.desktop"), target: self, action: #selector(openDesktop)))
+            }
             label("setup.optional")
             for (key, toggle) in [("settings.general.launch_at_login", login), ("settings.general.show_window_previews", previews)] {
                 let title = NSTextField.primaryLabel(text(key))
@@ -194,6 +222,8 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
         language = AppLanguage.allCases[languagePopup.indexOfSelectedItem]
         render()
     }
+    @objc private func openDesktop() { NSWorkspace.shared.open(SetupPanel.desktop.url) }
+
     @objc private func openAccessibility() {
         NSWorkspace.shared.open(WindowControlPermissionText.settingsURL)
     }
@@ -215,12 +245,12 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             alert.runModal()
             return
         }
-        if previews.state == .on { _ = CGRequestScreenCaptureAccess() }
         AppSettings.shared.windowPreviewsEnabled = previews.state == .on
         AppLanguage.persist(language)
         L10n.language = language
         defaults.set(true, forKey: InstallationLifecycle.completionKey)
         AppInformationNotice.markViewed(defaults: defaults)
+        if previews.state == .on { _ = CGRequestScreenCaptureAccess() }
         close()
         onComplete?()
     }

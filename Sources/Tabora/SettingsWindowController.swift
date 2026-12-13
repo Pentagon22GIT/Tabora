@@ -1,3 +1,4 @@
+import ApplicationServices
 import AppKit
 import UniformTypeIdentifiers
 import CoreGraphics
@@ -106,6 +107,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private var categoryViews: [SettingsCategory: NSView] = [:]
     private var categoryContentConstraints: [NSLayoutConstraint] = []
     var canEditAppManagement: (() -> Bool)?
+    var onShowGuide: ((SetupPanel) -> Void)?
+    var onResetState: (() -> Void)?
+    private let controlStatus = NSTextField.primaryLabel("")
+    private let captureStatus = NSTextField.primaryLabel("")
     var onAppExclusionsChanged: (() -> Void)?
     var onRemoval: ((AppRemovalChoice) -> Void)?
     private var informationWindow: InitialSetupWindowController?
@@ -205,15 +210,24 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         window.isReleasedWhenClosed = false
         super.init(window: window)
         window.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshPermissions),
+                                               name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshPreviewActivity),
                                                name: NSApplication.didBecomeActiveNotification, object: NSApp)
         NotificationCenter.default.addObserver(self, selector: #selector(stopPreview),
                                                name: NSApplication.didResignActiveNotification, object: NSApp)
         buildUI()
+        refreshPermissions()
         refresh()
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        // A user dismissal cancels restoration. App termination skips this delegate call.
+        RecordingReturn.general.clear()
+        return true
+    }
 
     func windowWillClose(_ notification: Notification) {
         selectingApps = false
@@ -336,12 +350,33 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         refreshGestureOptions()
         if requested && gestureRegistrationPending?() == true {
             let alert = NSAlert()
-            alert.messageText = L10n.text(WindowControlPermissionText.gestureUnavailable.key)
+            alert.messageText = L10n.text(WindowControlPermissionText.gestureUnavailable)
             alert.runModal()
         }
     }
 
+    private func showPanel(_ panel: SetupPanel) {
+        guard !constraintMeasurementOperationActive else { return }
+        if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion), let onShowGuide {
+            onShowGuide(panel)
+        } else {
+            if panel == .recording && !CGPreflightScreenCaptureAccess() { RecordingReturn.general.save() }
+            if !NSWorkspace.shared.open(panel.url), panel == .recording { RecordingReturn.general.clear() }
+        }
+    }
+
+    @objc private func openControl() { showPanel(.control) }
+    @objc private func openRecording() { showPanel(.recording) }
+    @objc private func desktopGuide() { showPanel(.desktop) }
+    @objc private func resetState() { onResetState?() }
+
+    @objc private func refreshPermissions() {
+        controlStatus.stringValue = L10n.text(AXIsProcessTrusted() ? "guide.allowed" : "guide.unknown")
+        captureStatus.stringValue = L10n.text(CGPreflightScreenCaptureAccess() ? "guide.allowed" : "guide.unknown")
+    }
+
     func show() {
+        refreshPermissions()
         refreshDisplayRatios()
         pendingLanguage = L10n.language
         refresh()
@@ -486,28 +521,53 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     private func makeGeneralSettingsView() -> NSView {
-        let stack = makeSettingsStack()
+        let page = makeSettingsStack()
+        page.spacing = 16
+
+        func group() -> NSStackView {
+            let stack = makeSettingsStack()
+            page.addArrangedSubview(stack)
+            stack.widthAnchor.constraint(equalTo: page.widthAnchor).isActive = true
+            return stack
+        }
+
+        func button(_ key: String, _ action: Selector) -> NSButton {
+            let button = NSButton(title: L10n.text(key), target: self, action: action)
+            button.bezelStyle = .rounded
+            return button
+        }
+
+        func addRow(to stack: NSStackView, title: String, controls: [NSView], detail: String? = nil) {
+            let label = NSTextField.primaryLabel(L10n.text(title))
+            label.font = .systemFont(ofSize: 13, weight: .medium)
+            let line = NSStackView()
+            line.alignment = .centerY
+            line.addArrangedSubview(label)
+            line.addArrangedSubview(NSView())
+            let actions = NSStackView(views: controls)
+            actions.alignment = .centerY
+            actions.spacing = 10
+            line.addArrangedSubview(actions)
+            actions.setContentHuggingPriority(.required, for: .horizontal)
+            stack.addArrangedSubview(line)
+            if let detail { stack.addArrangedSubview(note(detail)) }
+            let row = groupRows(from: line, in: stack)
+            line.widthAnchor.constraint(equalTo: row.widthAnchor,
+                constant: -(row.edgeInsets.left + row.edgeInsets.right)).isActive = true
+        }
+
+        let preferences = group()
         launchCheckbox.target = self
         launchCheckbox.action = #selector(toggleLaunchAtLogin)
-        stack.addArrangedSubview(launchCheckbox)
-        groupRows(from: launchCheckbox, in: stack)
+        preferences.addArrangedSubview(launchCheckbox)
+        groupRows(from: launchCheckbox, in: preferences)
 
         windowPreviewsCheckbox.target = self
         windowPreviewsCheckbox.action = #selector(toggleWindowPreviews)
-        stack.addArrangedSubview(windowPreviewsCheckbox)
-        stack.setCustomSpacing(4, after: windowPreviewsCheckbox)
-        let previewNote = NSTextField(
-            wrappingLabelWithString: L10n.text("settings.general.preview_note")
-        )
-        previewNote.textColor = .secondaryLabelColor
-        previewNote.maximumNumberOfLines = 0
-        stack.addArrangedSubview(previewNote)
-        groupRows(from: windowPreviewsCheckbox, in: stack)
+        preferences.addArrangedSubview(windowPreviewsCheckbox)
+        preferences.addArrangedSubview(note("settings.general.preview_note"))
+        groupRows(from: windowPreviewsCheckbox, in: preferences)
 
-        let languageTitle = NSTextField.primaryLabel(L10n.text("settings.language.title")
-        )
-        languageTitle.font = .systemFont(ofSize: 13, weight: .medium)
-        stack.addArrangedSubview(languageTitle)
         languagePopup.removeAllItems()
         for language in AppLanguage.allCases {
             languagePopup.addItem(withTitle: language.displayName)
@@ -515,32 +575,42 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         languagePopup.target = self
         languagePopup.action = #selector(changeLanguageSelection)
-        languagePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 180).isActive = true
+        languagePopup.setAccessibilityLabel(L10n.text("settings.language.title"))
+        languagePopup.widthAnchor.constraint(greaterThanOrEqualToConstant: 140).isActive = true
         applyLanguageButton.bezelStyle = .rounded
-        let languageRow = NSStackView(views: [languagePopup, applyLanguageButton])
-        languageRow.orientation = .horizontal
-        languageRow.alignment = .centerY
-        languageRow.spacing = 10
-        stack.addArrangedSubview(languageRow)
-        let languageNote = NSTextField(
-            wrappingLabelWithString: L10n.text("settings.language.note")
-        )
-        languageNote.textColor = .secondaryLabelColor
-        languageNote.font = .systemFont(ofSize: 11)
-        languageNote.maximumNumberOfLines = 0
-        stack.addArrangedSubview(languageNote)
-        groupRows(from: languageTitle, in: stack)
+        addRow(to: preferences, title: "settings.language.title", controls: [languagePopup, applyLanguageButton],
+               detail: "settings.language.note")
 
-        let managementTitle = sectionTitle(L10n.text("settings.section.management"))
-        stack.addArrangedSubview(managementTitle)
-        let information = NSButton(title: L10n.text("information.title"), target: self, action: #selector(showAppInformation))
-        information.bezelStyle = .rounded
-        let removal = NSButton(title: L10n.text("cleanup.button"), target: self, action: #selector(showRemoval))
-        removal.bezelStyle = .rounded
-        stack.addArrangedSubview(NSStackView(views: [information, removal]))
-        groupRows(from: managementTitle, in: stack)
+        let permissions = group()
+        for (title, status, action) in [
+            ("settings.general.control", controlStatus, #selector(openControl)),
+            ("guide.capture", captureStatus, #selector(openRecording))
+        ] {
+            status.textColor = .secondaryLabelColor
+            status.font = .systemFont(ofSize: 12)
+            let open = button("guide.open", action)
+            open.setAccessibilityLabel(L10n.text(title) + " — " + open.title)
+            addRow(to: permissions, title: title, controls: [status, open])
+        }
+        if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion) {
+            let desktop = button("guide.open", #selector(desktopGuide))
+            desktop.setAccessibilityLabel(L10n.text("guide.desktop") + " — " + desktop.title)
+            addRow(to: permissions, title: "guide.desktop", controls: [desktop])
+        }
 
-        return stack
+        let management = group()
+        addRow(to: management, title: "guide.recovery",
+               controls: [button("menu.reset_state", #selector(resetState))], detail: "guide.reset")
+        addRow(to: management, title: "settings.section.management", controls: [
+            button("information.title", #selector(showAppInformation)), button("cleanup.button", #selector(showRemoval))
+        ])
+        for stack in [preferences, permissions, management] {
+            for case let row as SettingsRow in stack.arrangedSubviews {
+                row.edgeInsets.top = 12
+                row.edgeInsets.bottom = 12
+            }
+        }
+        return page
     }
 
     private func makeMovementSettingsView() -> NSView {
@@ -1497,7 +1567,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         settings.constraintRecordingPromptsEnabled = constraintPromptCheckbox.state == .on
     }
 
-    private func editAppManagement(_ edit: () throws -> Void) {
+    private func editAppManagement(refreshRecords: Bool = true, _ edit: () throws -> Void) {
         guard !constraintMeasurementOperationActive, canEditAppManagement?() != false else {
             let alert = NSAlert()
             alert.messageText = L10n.text("constraints.alert.busy.title")
@@ -1505,13 +1575,19 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             refreshConstraintRecords()
             return
         }
-        do { try edit() } catch { NSAlert(error: error).runModal() }
-        refreshConstraintRecords()
+        do {
+            try edit()
+            if refreshRecords { refreshConstraintRecords() }
+        } catch {
+            NSAlert(error: error).runModal()
+            refreshConstraintRecords()
+        }
     }
 
     @objc private func changeSnapInclusion(_ sender: NSSwitch) {
         guard let identity = constraintIdentity(for: sender) else { return }
-        editAppManagement {
+        // Keep the live NSSwitch in the row until its native animation finishes.
+        editAppManagement(refreshRecords: false) {
             try constraintRegistry.setExcluded(sender.state == .off, for: identity)
             onAppExclusionsChanged?()
         }
@@ -1910,13 +1986,23 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func toggleWindowPreviews() {
         let enabled = windowPreviewsCheckbox.state == .on
+        settings.windowPreviewsEnabled = enabled
         if enabled {
             // Preview capture is optional derived presentation. Request Screen
             // Recording only from this explicit user action; background proxy
             // maintenance must never surprise the user with a permission request.
-            _ = CGRequestScreenCaptureAccess()
+            if !CGPreflightScreenCaptureAccess() {
+                if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion) {
+                    showPanel(.recording)
+                } else {
+                    RecordingReturn.general.save()
+                    _ = CGRequestScreenCaptureAccess()
+                }
+            }
+            refreshPermissions()
+        } else {
+            RecordingReturn.general.clear()
         }
-        settings.windowPreviewsEnabled = enabled
         refresh()
     }
 

@@ -13,6 +13,31 @@ final class MemoryInstallationDefaults: UserDefaults {
 }
 
 final class InstallationLifecycleTests: XCTestCase {
+    func testResumeDoesNotRepeatCaptureRequestOrApplyMissingCandidates() {
+        func resume(_ stage: SetupStage, returning: Bool = false) -> SetupStage {
+            SetupProgress(stage: stage, language: .english, wantsCapture: true, login: false,
+                          gestures: false, migration: false, selected: [])
+                .destination(trusted: true, hasCandidates: false, recordingReturn: returning)
+        }
+        XCTAssertEqual(resume(.recording), .recording)
+        XCTAssertEqual(resume(.recording, returning: true), .finish)
+        XCTAssertEqual(resume(.control), .desktop)
+        XCTAssertEqual(resume(.sizes), .options)
+        XCTAssertEqual(resume(.welcome), .welcome)
+    }
+
+    func testRecordingReturnIsScopedAndAcceptsPreviousGuideFlag() {
+        let defaults = MemoryInstallationDefaults()
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
+        defaults.set(true, forKey: "resumeAfterRecordingRequest")
+        XCTAssertEqual(RecordingReturn.pending(in: defaults), .guide)
+        RecordingReturn.general.save(in: defaults)
+        RecordingReturn.guide.clear(in: defaults)
+        XCTAssertEqual(RecordingReturn.pending(in: defaults), .general)
+        RecordingReturn.general.clear(in: defaults)
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
+    }
+
     func testFreshInstallationRemainsPendingAfterLocalizationAndCancellation() {
         let defaults = MemoryInstallationDefaults()
         XCTAssertTrue(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))

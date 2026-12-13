@@ -31,6 +31,8 @@ readonly ACTUAL_SOURCE_DIRTY="$(/usr/libexec/PlistBuddy -c 'Print :TaboraSourceD
 [[ "$ACTUAL_EDITION" == "official" ]] || fail "公式Editionではありません。"
 [[ "$ACTUAL_SOURCE_REVISION" =~ '^[0-9a-f]{40}$' ]] || fail "公式版のソースリビジョンが不正です。"
 [[ "$ACTUAL_SOURCE_DIRTY" == "false" ]] || fail "未コミットのソースから作成された公式版です。"
+[[ "$(/usr/bin/plutil -extract CFBundleIconFile raw "$APP/Contents/Info.plist")" == "Tabora.icns" ]] || fail "アプリアイコンの指定が不正です。"
+/usr/bin/cmp -s "$ROOT/Sources/Tabora/Resources/Tabora.icns" "$APP/Contents/Resources/Tabora.icns" || fail "アプリアイコンが一致しません。"
 /usr/bin/cmp -s "$ROOT/Sources/Tabora/Resources/TaboraFont-Regular.otf" "$APP/Contents/Resources/TaboraFont-Regular.otf" || \
   fail "設定タイトルの同梱フォントがソースと一致しません。"
 for LANGUAGE in ja en ko zh-Hans zh-Hant; do

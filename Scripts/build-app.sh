@@ -103,6 +103,7 @@ done
 
 /bin/mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 /bin/cp "$BIN" "$APP/Contents/MacOS/Tabora"
+/bin/cp "$LOCALIZATION_ROOT/Tabora.icns" "$APP/Contents/Resources/"
 /bin/cp "$LOCALIZATION_ROOT/TaboraFont-Regular.otf" "$APP/Contents/Resources/"
 for LANGUAGE in ja en ko zh-Hans zh-Hant; do
   LANGUAGE_DIRECTORY="$LOCALIZATION_ROOT/$LANGUAGE.lproj"
@@ -120,6 +121,7 @@ done
 /usr/bin/plutil -insert CFBundleVersion -string "$BUILD_NUMBER" "$INFO_PLIST"
 /usr/bin/plutil -insert CFBundleShortVersionString -string "$VERSION" "$INFO_PLIST"
 /usr/bin/plutil -insert CFBundleExecutable -string Tabora "$INFO_PLIST"
+/usr/bin/plutil -insert CFBundleIconFile -string Tabora.icns "$INFO_PLIST"
 /usr/bin/plutil -insert CFBundlePackageType -string APPL "$INFO_PLIST"
 /usr/bin/plutil -insert CFBundleDevelopmentRegion -string ja "$INFO_PLIST"
 /usr/bin/plutil -insert CFBundleLocalizations -json \

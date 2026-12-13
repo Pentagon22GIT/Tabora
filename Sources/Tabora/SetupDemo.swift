@@ -28,7 +28,7 @@ struct SetupDemo: View {
                     if alignment < 1 {
                         context.fill(
                             Path(CGRect(x: 112 + offset, y: 6, width: 26 - offset, height: 128)),
-                            with: .color(.red.opacity(0.24 * (1 - alignment * alignment))))
+                            with: .color(.red.opacity(0.24 * (1 - Double(alignment * alignment)))))
                     }
                 case .migration:
                     for x in [6.0, 118.0] {

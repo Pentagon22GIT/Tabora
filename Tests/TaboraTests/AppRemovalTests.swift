@@ -1,4 +1,5 @@
 import XCTest
+import ServiceManagement
 @testable import Tabora
 
 final class AppRemovalTests: XCTestCase {
@@ -18,6 +19,88 @@ final class AppRemovalTests: XCTestCase {
         try Data("fixture".utf8).write(to: file)
         return file
     }
+    private final class LoginService: LoginItemService {
+        var status: SMAppService.Status
+        var registrations = 0
+        var removals = 0
+        var failureStatus: SMAppService.Status?
+        init(_ status: SMAppService.Status) { self.status = status }
+        func register() throws {
+            registrations += 1
+            status = .enabled
+        }
+        func unregister() throws {
+            removals += 1
+            if let failureStatus {
+                status = failureStatus
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM))
+            }
+            status = .notRegistered
+        }
+    }
+
+    func testManualLoginRemovalDoesNotBlockSettingsOrFullRemoval() throws {
+        for status in [SMAppService.Status.notFound, .notRegistered] {
+            for choice in [AppRemovalChoice.settings, .everything] {
+                let service = LoginService(status)
+                service.failureStatus = status
+                try AppRemoval.removeLoginItemIfNeeded(choice, service: service)
+                XCTAssertEqual(service.removals, 0)
+                try LoginItem.setEnabled(false, service: service)
+                XCTAssertEqual(service.removals, 0)
+                try LoginItem.setEnabled(true, service: service)
+                XCTAssertEqual(service.registrations, 1)
+            }
+        }
+    }
+
+    func testLoginItemRemovalScopeAndRepeatedAttempts() throws {
+        for status in [SMAppService.Status.enabled, .requiresApproval] {
+            for choice in AppRemovalChoice.allCases {
+                let service = LoginService(status)
+                try LoginItem.setEnabled(true, service: service)
+                XCTAssertEqual(service.registrations, 0)
+                try AppRemoval.removeLoginItemIfNeeded(choice, service: service)
+                try AppRemoval.removeLoginItemIfNeeded(choice, service: service)
+                XCTAssertEqual(service.removals, choice == .settings || choice == .everything ? 1 : 0)
+            }
+        }
+    }
+
+    func testFailedUnregisterRequiresAnotherStatusReadBeforeProceeding() throws {
+        for status in [SMAppService.Status.enabled, .requiresApproval, .notRegistered, .notFound] {
+            let service = LoginService(.enabled)
+            service.failureStatus = status
+            if status == .notRegistered || status == .notFound {
+                try AppRemoval.removeLoginItemIfNeeded(.everything, service: service)
+            } else {
+                XCTAssertThrowsError(try AppRemoval.removeLoginItemIfNeeded(.settings, service: service)) { error in
+                    guard case AppRemovalError.loginItem(let cause) = error else { return XCTFail("Wrong deletion stage") }
+                    XCTAssertEqual((cause as NSError).code, Int(EPERM))
+                }
+            }
+            XCTAssertEqual(service.removals, 1)
+        }
+    }
+
+    func testResetDropsPreviewAndPendingReturnForBothResetModes() throws {
+        for destination in [RecordingReturn.general, .guide] {
+            for keepInstallation in [false, true] {
+                let defaults = MemoryInstallationDefaults()
+                defaults.set(true, forKey: "windowPreviewsEnabled")
+                destination.save(in: defaults)
+                SetupProgress(stage: .recording, language: .english, wantsCapture: true, login: true,
+                              gestures: false, migration: false, selected: []).save(in: defaults)
+                try AppRemoval.resetPreferences(domain: domain, defaults: defaults,
+                                                preservingInstallationState: keepInstallation)
+                XCTAssertNil(defaults.object(forKey: "windowPreviewsEnabled"))
+                XCTAssertNil(RecordingReturn.pending(in: defaults))
+                XCTAssertNil(SetupProgress.load(in: defaults))
+                XCTAssertEqual(InstallationLifecycle.needsSetup(domain: domain, defaults: defaults), !keepInstallation)
+            }
+        }
+    }
+
     func testObsoletePreferenceCleanupUsesPresenceInTheSavedDomain() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

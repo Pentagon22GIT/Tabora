@@ -38,17 +38,20 @@ struct OperationPreview: View {
         }
     }
     private var isExchange: Bool { if case .lock = scene { return true }; return false }
-    @State private var playing = false
-    @State private var start = Date()
+    var playback: DemoClock
+    @State private var playing = true
+    @State private var replayOffset: TimeInterval = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button {
-            start = Date()
+            guard playback.running else { return }
+            replayOffset = playback.elapsed(at: Date())
             playing = true
         } label: {
-            TimelineView(.animation(minimumInterval: (scene.usesDesktopPointer || scene.input == "gesture") ? 1 / 60 : 1 / 24, paused: !playing || reduceMotion)) { tick in
-                let elapsed = tick.date.timeIntervalSince(start) * 1.2
+            DemoTimeline(playback: playback, reduce: !playing || reduceMotion,
+                         minimumInterval: (scene.usesDesktopPointer || scene.input == "gesture") ? 1 / 60 : 1 / 24) { seconds in
+                let elapsed = max(0, seconds - replayOffset) * 1.2
                 let time = playing && !reduceMotion ? max(0, elapsed) : 0
                 let gestureCycle = time.truncatingRemainder(dividingBy: 3.8)
                 let t: CGFloat = switch scene {
@@ -65,7 +68,7 @@ struct OperationPreview: View {
                 case .resize: ResizeExample.position(at: time)
                 default: playing && !reduceMotion ? min(1, max(0, (elapsed - 0.22) / 1.2)) : 1
                 }
-                HStack(spacing: 12) {
+                return HStack(spacing: 12) {
                     if !scene.usesDesktopPointer {
                     ZStack {
                         RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.055))
@@ -107,11 +110,6 @@ struct OperationPreview: View {
             }
         }
         .buttonStyle(.plain)
-        .onAppear {
-            start = Date()
-            playing = true
-        }
-        .onDisappear { playing = false }
         .accessibilityLabel(Text(title))
         .accessibilityHint(Text(L10n.text("settings.preview.replay")))
         .help(L10n.text("settings.preview.replay"))

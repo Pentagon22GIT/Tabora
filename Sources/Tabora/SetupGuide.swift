@@ -95,6 +95,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     private let window = NSWindow(
         contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView],
         backing: .buffered, defer: false)
+    @Published private(set) var playback = DemoClock()
     private var timer: Timer?
     private var serial = 0
     private var area = CGRect.zero
@@ -145,6 +146,11 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.isMovableByWindowBackground = true
         window.delegate = self
+        let center = NotificationCenter.default
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+                     NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
+            center.addObserver(self, selector: #selector(refreshDemoPlayback), name: name, object: NSApp)
+        }
         if firstRun {
             completed = defaults.object(forKey: InstallationLifecycle.completionKey) as? Bool == true
             if !completed, let progress = SetupProgress.load(in: defaults) {
@@ -177,6 +183,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
         window.setFrame(original, display: true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        refreshDemoPlayback()
         if firstRun {
             if stage == .desktop || stage == .recording { go(stage, openingPanel: true) }
             markArrivalIfNeeded()
@@ -209,9 +216,25 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
         stop()
     }
 
+    func windowDidBecomeKey(_ notification: Notification) { refreshDemoPlayback() }
+    func windowDidResignKey(_ notification: Notification) { refreshDemoPlayback() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { refreshDemoPlayback() }
+    func windowDidMiniaturize(_ notification: Notification) { refreshDemoPlayback() }
+    func windowDidDeminiaturize(_ notification: Notification) { refreshDemoPlayback() }
+
+    @objc private func refreshDemoPlayback() {
+        // Only decorative demos pause. Panel tracking and permission checks are independent.
+        let active = !transitioning && NSApp.isActive && !NSApp.isHidden && window.isKeyWindow &&
+            window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
+        let animate = active && stage.panel == nil && stage != .welcome
+        if playback.running != animate { playback.setRunning(animate, at: Date()) }
+    }
+
     private func stop() {
         serial += 1
+        NotificationCenter.default.removeObserver(self)
         timer?.invalidate()
+        if playback.running { playback.setRunning(false, at: Date()) }
         system.restorePosition()
     }
 
@@ -336,8 +359,10 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
             }
         }
         transitioning = duration > 0
+        playback = DemoClock()
         stage = next
         window.makeKeyAndOrderFront(nil)
+        refreshDemoPlayback()
         if duration == 0 { markArrivalIfNeeded() }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
@@ -347,6 +372,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
             Task { @MainActor in
                 guard let self, self.serial == token else { return }
                 self.transitioning = false
+                self.refreshDemoPlayback()
                 if duration > 0 { self.markArrivalIfNeeded() }
                 guard let panel = next.panel else { return }
                 self.openPanel(panel, requestPermission: !(openingPanel && self.firstRun && panel == .recording))

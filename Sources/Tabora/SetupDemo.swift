@@ -5,13 +5,13 @@ struct SetupDemo: View {
     let scene: Scene
     var width: CGFloat = 224
     @Environment(\.accessibilityReduceMotion) var reduce
-    @State private var start = Date()
+    let playback: DemoClock
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { clock in
+        DemoTimeline(playback: playback, reduce: reduce) { elapsed in
             let duration: Double = scene == .menu ? 5.2 : 4.8
             let t =
-                reduce ? 0.85 : clock.date.timeIntervalSince(start).truncatingRemainder(dividingBy: duration) / duration
-            Canvas { context, size in
+                reduce ? 0.85 : elapsed.truncatingRemainder(dividingBy: duration) / duration
+            return Canvas { context, size in
                 context.scaleBy(x: size.width / 224, y: size.height / 140)
                 let screen = PreviewWindow.screenSize
                 let progress = SwipeDiagram.position(t)
@@ -98,12 +98,12 @@ struct SetupDemo: View {
 }
 
 struct SetupGestureDemo: View {
-    @State private var start = Date()
+    let playback: DemoClock
     @Environment(\.accessibilityReduceMotion) var reduce
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 30, paused: reduce)) { clock in
-            let t = clock.date.timeIntervalSince(start).truncatingRemainder(dividingBy: 2.5) / 2.5
-            SwipeDiagram(progress: reduce ? 0.7 : t, direction: .right)
+        DemoTimeline(playback: playback, reduce: reduce) { elapsed in
+            let t = elapsed.truncatingRemainder(dividingBy: 2.5) / 2.5
+            return SwipeDiagram(progress: reduce ? 0.7 : t, direction: .right)
         }
         .frame(width: 108)
     }

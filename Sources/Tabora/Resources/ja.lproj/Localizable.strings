@@ -52,7 +52,7 @@
 
 "settings.general.launch_at_login" = "ログイン時にTaboraを起動";
 "settings.general.show_window_previews" = "プレビューをウィンドウ画像にする";
-"settings.general.preview_note" = "画面収録の許可が必要です。これがオフの場合はプレビューがアプリアイコンになります。";
+"settings.general.preview_note" = "下の「画面収録」で許可すると切り替えられます。オフのときはアプリアイコンを表示します。";
 "settings.general.window_movement" = "ウィンドウ配置";
 "settings.general.restore_size.checkbox" = "移動時にスナップ前のサイズへ戻す";
 "settings.general.linked_resize.checkbox" = "分割ウィンドウを一緒にリサイズ";
@@ -229,6 +229,7 @@
 "cleanup.cancel" = "キャンセル";
 "cleanup.confirm" = "選択した内容を実行して終了";
 "cleanup.error" = "削除を完了できませんでした";
+"cleanup.login_error" = "ログイン項目を解除できなかったため、設定とアプリ管理の記録を削除せずに終了します。システム設定のログイン項目を確認してください。";
 "cleanup.failure_note" = "途中まで削除が進んでいる可能性があるため、自動でやり直さずにTaboraを終了します。";
 "cleanup.busy" = "ウィンドウ操作・サイズ計測・復元が終わってから削除を実行してください。";
 

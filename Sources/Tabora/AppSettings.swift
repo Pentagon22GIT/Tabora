@@ -101,6 +101,41 @@ enum LinkedResizePresentationStyle: String, CaseIterable, Codable {
     }
 }
 
+// Keep OS calls at the edge so settings, setup and removal share one policy.
+protocol LoginItemService {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() throws
+}
+
+extension SMAppService: LoginItemService {}
+
+enum LoginItem {
+    enum Failure: Error { case unknownStatus }
+
+    static func setEnabled(_ enabled: Bool, service: LoginItemService = SMAppService.mainApp) throws {
+        switch service.status {
+        case .notRegistered, .notFound:
+            // Manual removal can leave no service record at all.
+            if enabled { try service.register() }
+        case .enabled, .requiresApproval:
+            // A pending registration still exists. Never register it twice.
+            guard !enabled else { return }
+            do {
+                try service.unregister()
+            } catch {
+                // The user may have removed it in System Settings since the first read.
+                switch service.status {
+                case .notRegistered, .notFound: return
+                default: throw error
+                }
+            }
+        @unknown default:
+            throw Failure.unknownStatus
+        }
+    }
+}
+
 final class AppSettings {
     static let shared = AppSettings()
     static let didChangeNotification = Notification.Name("TaboraSettingsDidChange")
@@ -589,18 +624,10 @@ final class AppSettings {
         notify()
     }
 
-    var launchAtLogin: Bool {
-        if #available(macOS 13.0, *) { return SMAppService.mainApp.status == .enabled }
-        return false
-    }
+    var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
 
     func setLaunchAtLogin(_ enabled: Bool) throws {
-        guard #available(macOS 13.0, *) else { return }
-        if enabled {
-            if SMAppService.mainApp.status != .enabled { try SMAppService.mainApp.register() }
-        } else if SMAppService.mainApp.status != .notRegistered {
-            try SMAppService.mainApp.unregister()
-        }
+        try LoginItem.setEnabled(enabled)
         notify()
     }
 

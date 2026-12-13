@@ -131,7 +131,7 @@ struct SetupGuideView: View {
 
     var permission: some View {
         Group {
-            SetupDemo(scene: .assist, width: 288)
+            SetupDemo(scene: .assist, width: 288, playback: guide.playback)
             heading(t("guide.control"))
             note(t("guide.required")).frame(maxWidth: 390).multilineTextAlignment(.center)
             if guide.trusted { Label(t("guide.allowed"), systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
@@ -221,7 +221,7 @@ struct SetupGuideView: View {
             heading(t("guide.options"))
             VStack(spacing: 9) {
                 feature(t("settings.general.show_window_previews"), t("guide.preview"), $guide.wantsCapture) {
-                    SetupDemo(scene: .subdivide, width: 108)
+                    SetupDemo(scene: .subdivide, width: 108, playback: guide.playback)
                 }
                 Divider()
                 feature(t("settings.general.launch_at_login"), t("guide.login"), $guide.login) {
@@ -233,12 +233,12 @@ struct SetupGuideView: View {
                         .font(.callout).foregroundStyle(.red)
                 }
                 Divider()
-                feature(t("settings.gesture.title"), t("settings.gesture.note"), $guide.gestures) { SetupGestureDemo() }
+                feature(t("settings.gesture.title"), t("settings.gesture.note"), $guide.gestures) { SetupGestureDemo(playback: guide.playback) }
                 if guide.migrationAvailable {
                     Divider()
                     feature(t("settings.experimental.group_migration.checkbox"), t("guide.migration"), $guide.migration)
                     {
-                        SetupDemo(scene: .migration, width: 108)
+                        SetupDemo(scene: .migration, width: 108, playback: guide.playback)
                     }
                 }
             }
@@ -248,7 +248,7 @@ struct SetupGuideView: View {
     var sizes: some View {
         Group {
             heading(t("guide.sizes"))
-            SetupDemo(scene: .comparison, width: 200)
+            SetupDemo(scene: .comparison, width: 200, playback: guide.playback)
             VStack(alignment: .leading, spacing: 8) {
                 note(t("guide.minimum"))
                 note(t("guide.presets"))
@@ -280,7 +280,7 @@ struct SetupGuideView: View {
     var finish: some View {
         Group {
             heading(t("guide.finish"))
-            SetupDemo(scene: .menu, width: 268)
+            SetupDemo(scene: .menu, width: 268, playback: guide.playback)
             note(t("guide.menu")).frame(maxWidth: 380).multilineTextAlignment(.center)
             if guide.login && SMAppService.mainApp.status == .requiresApproval {
                 Button(t("guide.approve")) { SMAppService.openSystemSettingsLoginItems() }

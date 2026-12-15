@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SetupGuideView: View {
     @ObservedObject var guide: SetupGuide
+    var applicationName = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Tabora"
     var narrow: Bool { guide.stage.panel != nil }
     var body: some View {
         VStack(spacing: 0) {
@@ -20,25 +21,25 @@ struct SetupGuideView: View {
                 ScrollView {
                     VStack(
                         alignment: narrow ? .leading : .center,
-                        spacing: guide.stage == .sizes || guide.stage == .welcome ? 12 : 18
+                        spacing: guide.stage == .sizes || guide.stage == .welcome || (narrow && guide.upgrade != nil) ? 12 : 18
                     ) {
                         switch guide.stage {
-                        case .welcome: welcome
+                        case .welcome: if guide.upgrade != nil { upgradeIntro } else { welcome }
                         case .permission: permission
                         case .control, .recording: instructions
                         case .desktop: desktop
                         case .options: options
                         case .sizes: sizes
-                        case .finish: finish
+                        case .finish: if guide.upgrade != nil { upgradeFinish } else { finish }
                         }
-                        if !guide.message.isEmpty {
+                        if !guide.message.isEmpty && guide.stage != .control {
                             Text(guide.message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     .padding(.horizontal, narrow ? 22 : 34).padding(.vertical, 12)
                     .frame(
                         maxWidth: .infinity, minHeight: space.size.height,
-                        alignment: narrow ? .topLeading : guide.stage == .welcome ? .top : .center)
+                        alignment: narrow ? .topLeading : guide.stage == .welcome && guide.upgrade == nil ? .top : .center)
                 }.id(guide.stage)
             }
             Divider()
@@ -62,7 +63,7 @@ struct SetupGuideView: View {
         guard guide.firstRun else { return nil }
         switch guide.stage {
         case .permission: return .welcome
-        case .control: return .permission
+        case .control: return guide.isRecoveringControl ? nil : .permission
         case .desktop: return .permission
         case .options: return .desktop
         case .sizes: return .options
@@ -71,7 +72,18 @@ struct SetupGuideView: View {
     }
 
     @ViewBuilder var navigation: some View {
-        if guide.firstRun { initialNavigation } else { Button(t("common.done")) { guide.finish() } }
+        if guide.upgrade != nil {
+            switch guide.stage {
+            case .finish: Button(t("common.done")) { guide.finish() }
+            case .recording: Button(t("guide.later")) { guide.continueUpgrade(skipCapture: true) }
+            case .control: controlButton
+            default: Button(t("setup.continue")) { guide.beginUpgrade() }
+            }
+        } else if guide.firstRun { initialNavigation } else { Button(t("common.done")) { guide.finish() } }
+    }
+
+    var controlButton: some View {
+        Button(t(guide.trusted ? "setup.continue" : "guide.recheck")) { guide.checkControl() }
     }
 
     @ViewBuilder var initialNavigation: some View {
@@ -79,7 +91,7 @@ struct SetupGuideView: View {
         case .welcome: Button(t("setup.continue")) { guide.go(.permission) }
         case .permission:
             Button(t(guide.trusted ? "setup.continue" : "guide.open")) { guide.go(guide.trusted ? .desktop : .control) }
-        case .control: Button(t("setup.continue")) { guide.go(.desktop) }.disabled(!guide.trusted)
+        case .control: controlButton
         case .desktop:
             Button(t(guide.tiles.allSatisfy { $0 == false } ? "setup.continue" : "guide.skip")) {
                 guide.go(.options)
@@ -102,6 +114,30 @@ struct SetupGuideView: View {
         Text(title).foregroundStyle(.secondary).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
 
+    var upgradeIntro: some View {
+        Group {
+            Image(systemName: "rectangle.split.2x1").font(.system(size: 44, weight: .medium)).foregroundStyle(Color.accentColor)
+            heading(t("upgrade.title"))
+            note(t("upgrade.intro")).frame(maxWidth: 410).multilineTextAlignment(.center)
+            Label(t("upgrade.keep"), systemImage: "checkmark.circle")
+                .padding(16).background(Color(nsColor: InterfacePalette.settingsRow), in: RoundedRectangle(cornerRadius: 12))
+            languagePicker
+        }
+    }
+
+    var upgradeFinish: some View {
+        Group {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
+            heading(t("upgrade.done"))
+            if guide.wantsCapture && !guide.capture { note(t("guide.restart")) }
+            if SMAppService.mainApp.status == .requiresApproval {
+                Button(t("guide.approve")) { SMAppService.openSystemSettingsLoginItems() }
+            } else if SMAppService.mainApp.status != .enabled {
+                note(t("upgrade.login")).multilineTextAlignment(.center).frame(maxWidth: 390)
+            }
+        }
+    }
+
     var welcome: some View {
         Group {
             Image(systemName: "rectangle.split.2x1").font(.system(size: 44, weight: .medium)).foregroundStyle(
@@ -118,14 +154,18 @@ struct SetupGuideView: View {
                 }
             }.padding(16).background(
                 Color(nsColor: InterfacePalette.settingsRow), in: RoundedRectangle(cornerRadius: 12))
-            HStack(spacing: 10) {
-                Text(t("settings.language.title"))
-                Picker(t("settings.language.title"), selection: $guide.language) {
-                    ForEach(AppLanguage.allCases, id: \.self) { language in
-                        Text(language.displayName).tag(language)
-                    }
-                }.labelsHidden().fixedSize()
-            }
+            languagePicker
+        }
+    }
+
+    var languagePicker: some View {
+        HStack(spacing: 10) {
+            Text(t("settings.language.title"))
+            Picker(t("settings.language.title"), selection: $guide.language) {
+                ForEach(AppLanguage.allCases, id: \.self) { language in
+                    Text(language.displayName).tag(language)
+                }
+            }.labelsHidden().fixedSize()
         }
     }
 
@@ -140,31 +180,50 @@ struct SetupGuideView: View {
 
     var instructions: some View {
         let control = guide.stage == .control
-        let panelKey =
-            control
-            ? WindowControlPermissionText.nameKey(for: ProcessInfo.processInfo.operatingSystemVersion)
-            : "guide.recording"
-        let name = t(panelKey)
-        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Tabora"
+        let upgrading = guide.upgrade != nil
+        let plan = PermissionInstructions(control: control, upgrading: upgrading, version: guide.osVersion)
+        func instruction(_ key: String) -> String {
+            if key == plan.addKey || key == "guide.allow" {
+                return L10n.format(key, applicationName, language: guide.language)
+            }
+            return t(key)
+        }
         return Group {
             heading(t(control ? "guide.control" : "guide.capture"))
-            note(L10n.format("guide.path", name, language: guide.language))
-            Text("1.  " + L10n.format("guide.allow", app, language: guide.language))
-            Text("2.  " + t(panelKey == "guide.override" ? "guide.target" : "guide.enable"))
-            Text("3.  " + t(control ? "guide.auth" : "guide.relaunch"))
+            if control && !guide.message.isEmpty {
+                Text(guide.message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+            note(L10n.format("guide.path", t(plan.paneKey), language: guide.language))
+            if let hint = plan.listHint { Text(t(hint)).fontWeight(.medium) }
+            ForEach(plan.steps.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(String(index + 1) + ".").monospacedDigit().foregroundStyle(.secondary)
+                    Text(instruction(plan.steps[index])).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if let scope = plan.scopeHint { note(t(scope)) }
+            note(t(plan.noteKey))
             Divider()
             if control ? guide.trusted : guide.capture {
                 Label(t("guide.allowed"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             } else {
                 Label(t("guide.wait"), systemImage: "clock").foregroundStyle(.secondary)
                 Button(t("guide.open")) { guide.openPanel(control ? .control : .recording) }
-                DetailRow(title: t("guide.missing")) {
-                    note(L10n.format("guide.add", app, language: guide.language))
-                    Button(t("guide.finder")) {
-                        NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                if upgrading {
+                    revealApplication
+                } else {
+                    DetailRow(title: t("guide.missing")) {
+                        note(instruction(plan.addKey))
+                        revealApplication
                     }
                 }
             }
+        }
+    }
+
+    var revealApplication: some View {
+        Button(t("guide.finder")) {
+            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
     }
 
@@ -234,13 +293,6 @@ struct SetupGuideView: View {
                 }
                 Divider()
                 feature(t("settings.gesture.title"), t("settings.gesture.note"), $guide.gestures) { SetupGestureDemo(playback: guide.playback) }
-                if guide.migrationAvailable {
-                    Divider()
-                    feature(t("settings.experimental.group_migration.checkbox"), t("guide.migration"), $guide.migration)
-                    {
-                        SetupDemo(scene: .migration, width: 108, playback: guide.playback)
-                    }
-                }
             }
         }
     }

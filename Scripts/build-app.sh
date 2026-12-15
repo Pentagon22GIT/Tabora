@@ -1,5 +1,8 @@
 #!/bin/zsh
 set -euo pipefail
+# The private notarization workspace uses 077. The installed bundle must also
+# be readable and executable by other users of /Applications.
+umask 022
 
 readonly SCRIPT_DIR="${0:A:h}"
 readonly ROOT="${SCRIPT_DIR:h}"
@@ -16,8 +19,8 @@ fail() {
 
 [[ "$(/usr/bin/uname -s)" == "Darwin" ]] || fail "TaboraはmacOS上でビルドしてください。"
 [[ -f "$ROOT/Package.swift" ]] || fail "プロジェクトルートを確認できません。"
-[[ "$EDITION" == "community" || "$EDITION" == "official" ]] || \
-  fail "build-app.shにはcommunityまたはofficialを指定してください。"
+[[ "$EDITION" == "community" || "$EDITION" == "official" || "$EDITION" == "preview" ]] || \
+  fail "build-app.shにはcommunity、previewまたはofficialを指定してください。"
 [[ -f "$VERSION_FILE" && -f "$BUILD_NUMBER_FILE" ]] || fail "バージョンファイルがありません。"
 
 readonly VERSION="$(/usr/bin/tr -d '[:space:]' < "$VERSION_FILE")"
@@ -26,11 +29,21 @@ readonly BUILD_NUMBER="$(/usr/bin/tr -d '[:space:]' < "$BUILD_NUMBER_FILE")"
 [[ "$BUILD_NUMBER" =~ '^[1-9][0-9]*$' ]] || fail "BUILD_NUMBERは1以上の整数にしてください。"
 
 if [[ "$EDITION" == "official" ]]; then
+  source "$SCRIPT_DIR/developer-id.zsh"
+  CERTIFICATE_SHA1="$(tabora_signing_identity)" || fail "Developer IDを確認してください。"
+  readonly SIGNING_GENERATION="developerID-v1"
   readonly APP_NAME="Tabora"
   readonly DISPLAY_NAME="Tabora"
   readonly BUNDLE_ID="dev.pent.Tabora"
   readonly OUTPUT_DIR="${TABORA_BUILD_OUTPUT_DIR:-$ROOT/build/official}"
+elif [[ "$EDITION" == preview ]]; then
+  readonly APP_NAME="Tabora"
+  readonly DISPLAY_NAME="Tabora Preview"
+  readonly BUNDLE_ID="dev.pent.Tabora.preview"
+  readonly SIGNING_GENERATION="preview-v1"
+  readonly OUTPUT_DIR="${TABORA_BUILD_OUTPUT_DIR:-$ROOT/build/preview}"
 else
+  readonly SIGNING_GENERATION="adhoc-v1"
   readonly APP_NAME="Tabora Community"
   readonly DISPLAY_NAME="Tabora Community"
   readonly BUNDLE_ID="dev.pent.Tabora.community"
@@ -77,10 +90,14 @@ if [[ "$EDITION" == "community" ]]; then
   SCRATCH_DIR="$ROOT/.build/community-release"
 fi
 SWIFT_BUILD_ARGS=(-c release --scratch-path "$SCRATCH_DIR" "${MACOS_LINK_FLAGS[@]}")
-if [[ "$EDITION" == "official" ]]; then
+if [[ "$EDITION" != "community" ]]; then
   SWIFT_BUILD_ARGS+=(--arch arm64 --arch x86_64)
 fi
-"$SWIFT_BIN" build "${SWIFT_BUILD_ARGS[@]}"
+if [[ "$EDITION" == community ]]; then
+  "$SWIFT_BIN" build "${SWIFT_BUILD_ARGS[@]}" --product Tabora
+else
+  "$SWIFT_BIN" build "${SWIFT_BUILD_ARGS[@]}"
+fi
 
 readonly BIN_DIR="$("$SWIFT_BIN" build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 readonly BIN="$BIN_DIR/Tabora"
@@ -128,7 +145,9 @@ done
   '["ja","en","ko","zh-Hans","zh-Hant"]' "$INFO_PLIST"
 /usr/bin/plutil -insert LSMinimumSystemVersion -string "$MINIMUM_MACOS_VERSION" "$INFO_PLIST"
 /usr/bin/plutil -insert LSUIElement -bool YES "$INFO_PLIST"
-/usr/bin/plutil -insert LSMultipleInstancesProhibited -bool YES "$INFO_PLIST"
+# Mutual exclusion is scoped to the logged-in user, not all users of this Mac.
+/usr/bin/plutil -insert TaboraGeneration -integer 1 "$INFO_PLIST"
+/usr/bin/plutil -insert TaboraSigning -string "$SIGNING_GENERATION" "$INFO_PLIST"
 /usr/bin/plutil -insert NSHighResolutionCapable -bool YES "$INFO_PLIST"
 /usr/bin/plutil -insert NSSupportsAutomaticGraphicsSwitching -bool YES "$INFO_PLIST"
 /usr/bin/plutil -insert NSSupportsSuddenTermination -bool YES "$INFO_PLIST"
@@ -147,20 +166,9 @@ fi
 if [[ "$EDITION" == "official" ]]; then
   [[ -f "$OFFICIAL_CONFIG" ]] || fail "Config/OfficialSigning.plistがありません。"
   readonly CONFIG_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :BundleIdentifier' "$OFFICIAL_CONFIG")"
-  readonly CERTIFICATE_SHA1="$(/usr/libexec/PlistBuddy -c 'Print :CertificateSHA1' "$OFFICIAL_CONFIG" | /usr/bin/tr '[:lower:]' '[:upper:]')"
-  [[ "$CONFIG_BUNDLE_ID" == "$BUNDLE_ID" ]] || fail "公式Bundle ID設定が一致しません。"
-  [[ "$CERTIFICATE_SHA1" =~ '^[0-9A-F]{40}$' ]] || fail "証明書SHA-1の形式が不正です。"
-  [[ "$CERTIFICATE_SHA1" != "0000000000000000000000000000000000000000" ]] || \
-    fail "公式署名証明書のSHA-1を設定してください。"
-  /usr/bin/security find-identity -v -p codesigning | /usr/bin/grep -F "$CERTIFICATE_SHA1" >/dev/null || \
-    fail "指定された公式署名秘密鍵をKeychainで利用できません。"
-
-  readonly REQUIREMENTS_FILE="$OUTPUT_DIR/Tabora.requirements"
-  /bin/echo "designated => identifier \"$BUNDLE_ID\" and certificate leaf = H\"$CERTIFICATE_SHA1\"" > "$REQUIREMENTS_FILE"
-  /usr/bin/codesign --force --options runtime --timestamp=none \
-    --sign "$CERTIFICATE_SHA1" \
-    --requirements "$REQUIREMENTS_FILE" \
-    --identifier "$BUNDLE_ID" "$APP"
+  [[ "$CONFIG_BUNDLE_ID" == "$BUNDLE_ID" ]] || fail "Bundle IDが一致しません。"
+  /usr/bin/codesign --force --options runtime --timestamp --sign "$CERTIFICATE_SHA1" --identifier "$BUNDLE_ID" "$APP"
+  tabora_verify_id "$APP" "$BUNDLE_ID" || fail "Developer ID署名を検証できません。"
 else
   /usr/bin/codesign --force --options runtime --timestamp=none \
     --sign - --identifier "$BUNDLE_ID" "$APP"
@@ -168,3 +176,6 @@ fi
 
 /usr/bin/codesign --verify --strict --verbose=2 "$APP"
 echo "完成: $APP"
+if [[ "$EDITION" != community ]]; then
+  "$SCRIPT_DIR/build-installer.sh" "$APP" "$BIN_DIR/TaboraInstaller" "$EDITION"
+fi

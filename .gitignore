@@ -11,3 +11,4 @@ DerivedData/
 Config/*.local.*
 !.gitkeep
 .vscode/
+.swiftpm/

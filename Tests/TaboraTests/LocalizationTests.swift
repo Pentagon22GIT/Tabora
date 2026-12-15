@@ -206,3 +206,34 @@ final class LocalizationTests: XCTestCase {
         }
     }
 }
+
+extension LocalizationTests {
+    func testPermissionGuideSeparatesUpgradesAndOSLayouts() throws {
+        for (major, minor) in [(13, 6), (14, 5), (15, 0), (26, 0), (27, 2), (27, 3), (28, 0)] {
+            let os = OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)
+            for upgrading in [true, false] {
+                for control in [true, false] {
+                    let plan = PermissionInstructions(control: control, upgrading: upgrading, version: os)
+                    let scoped = control && (major > 27 || major == 27 && minor >= 3)
+                    XCTAssertEqual(plan.steps.first, upgrading ? "upgrade.remove" : "guide.allow")
+                    XCTAssertEqual(plan.steps.contains(plan.addKey), upgrading)
+                    XCTAssertEqual(plan.steps.last, scoped ? "guide.target" : "guide.enable")
+                    XCTAssertEqual(plan.scopeHint != nil, scoped)
+                    XCTAssertEqual(plan.listHint != nil, !control && major >= 14)
+                    XCTAssertEqual(plan.noteKey, control ? "guide.auth" : "guide.relaunch")
+                    if !control {
+                        XCTAssertEqual(plan.paneKey, major == 13 ? "guide.recordingLegacy" : "guide.recording")
+                    }
+                    for language in AppLanguage.allCases {
+                        let keys = plan.steps + [plan.addKey, plan.noteKey, plan.paneKey]
+                            + [plan.scopeHint, plan.listHint].compactMap { $0 }
+                        for key in keys { XCTAssertNotEqual(L10n.text(key, language: language), key) }
+                        let add = L10n.format(plan.addKey, "Tabora Community", language: language)
+                        XCTAssertTrue(add.contains("Tabora Community"))
+                        XCTAssertFalse(add.contains("%@"))
+                    }
+                }
+            }
+        }
+    }
+}

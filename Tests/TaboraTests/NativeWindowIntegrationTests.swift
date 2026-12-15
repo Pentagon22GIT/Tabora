@@ -1285,7 +1285,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
             button.performClick(nil)
             XCTAssertEqual(requested, panel)
             let defaults = MemoryInstallationDefaults()
-            let guide = SetupGuide(panel: panel, migrationAvailable: false, defaults: defaults)
+            let guide = SetupGuide(panel: panel, defaults: defaults)
             XCTAssertEqual(guide.stage, panel.stage)
             XCTAssertFalse(guide.firstRun)
             XCTAssertNil(SetupGuideView(guide: guide).previous)
@@ -1307,7 +1307,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
         RecordingReturn.guide.save(in: defaults)
         var completions = 0
         func openedGuide() throws -> (SetupGuide, NSWindow) {
-            let guide = SetupGuide(migrationAvailable: false, defaults: defaults)
+            let guide = SetupGuide(defaults: defaults, controlGranted: { true })
             guide.onComplete = { completions += 1 }
             guide.show()
             let window = try XCTUnwrap(NSApp.windows.first { $0.delegate === guide })
@@ -1394,7 +1394,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
     func testSetupDemosPauseWhenGuideLosesFocusOrHides() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApp.finishLaunching()
-        let guide = SetupGuide(migrationAvailable: false, defaults: MemoryInstallationDefaults())
+        let guide = SetupGuide(defaults: MemoryInstallationDefaults())
         guide.show()
         let window = try XCTUnwrap(NSApp.windows.first { $0.delegate === guide })
         defer { window.close() }
@@ -1438,7 +1438,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
         let defaults = MemoryInstallationDefaults()
         defaults.set(false, forKey: InstallationLifecycle.completionKey)
         var interruptions = 0, completions = 0
-        let first = SetupGuide(migrationAvailable: false, defaults: defaults)
+        let first = SetupGuide(defaults: defaults)
         first.onInterrupt = { interruptions += 1 }
         first.show()
         first.language = .korean
@@ -1453,7 +1453,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
         XCTAssertEqual(draft.stage, .options)
         XCTAssertEqual(draft.destination(trusted: false, hasCandidates: true, recordingReturn: false), .permission)
         XCTAssertEqual(draft.destination(trusted: true, hasCandidates: true, recordingReturn: false), .options)
-        let resumed = SetupGuide(migrationAvailable: false, defaults: defaults)
+        let resumed = SetupGuide(defaults: defaults)
         resumed.show()
         XCTAssertEqual(resumed.language, .korean)
         XCTAssertTrue(resumed.gestures)
@@ -1464,7 +1464,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
         resumedWindow.close()
         SetupProgress(stage: .finish, language: .korean, wantsCapture: false, login: false,
                       gestures: true, migration: false, selected: []).save(in: defaults)
-        let final = SetupGuide(migrationAvailable: false, defaults: defaults)
+        let final = SetupGuide(defaults: defaults, controlGranted: { true })
         final.onComplete = { completions += 1 }
         final.show()
         XCTAssertEqual(final.stage, .finish)
@@ -1477,7 +1477,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
     @MainActor
     func testSetupGuideAdaptsToAppearanceWithoutOpeningSystemSettings() throws {
         _ = NSApplication.shared
-        let guide = SetupGuide(migrationAvailable: true)
+        let guide = SetupGuide()
         let finder = try XCTUnwrap(guide.installed.first { $0.identity.bundleIdentifier == "com.apple.finder" })
         XCTAssertEqual(guide.selected, [finder.id])
         let host = NSHostingView(rootView: SetupGuideView(guide: guide))
@@ -1565,6 +1565,49 @@ final class NativeWindowIntegrationTests: XCTestCase {
                         .appendingPathComponent("setup-\(language.rawValue)-\(step).png"))
                 }
                 if step == 0 { controller.perform(NSSelectorFromString("advance")) }
+            }
+        }
+    }
+}
+
+extension NativeWindowIntegrationTests {
+    @MainActor func testGestureCommandNoticeMaterialsAndLanguages() throws {
+        _ = NSApplication.shared
+        let screen = try XCTUnwrap(NSScreen.main)
+        let original = L10n.language
+        let notice = SplitLockNotice()
+        defer { notice.orderOut(nil); L10n.language = original }
+        for language in AppLanguage.allCases {
+            L10n.language = language
+            for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+                notice.appearance = NSAppearance(named: appearance)
+                for enabled in [true, false] {
+                    notice.show(enabled: enabled, on: screen)
+                    for opaque in [false, true] {
+                        notice.applyMaterial(size: notice.frame.size, opaque: opaque)
+                        let root = try XCTUnwrap(notice.contentView)
+                        if #available(macOS 26, *) {
+                            XCTAssertEqual(root is NSGlassEffectView, !opaque)
+                        } else {
+                            XCTAssertEqual(root is NSVisualEffectView, !opaque)
+                        }
+                        root.layoutSubtreeIfNeeded()
+                        let text = try XCTUnwrap(descendants(root).compactMap { $0 as? NSTextField }.first)
+                        XCTAssertEqual(text.stringValue, L10n.text(enabled ? "notice.split_lock.on" : "notice.split_lock.off"))
+                        XCTAssertGreaterThanOrEqual(text.bounds.width, text.intrinsicContentSize.width)
+                        XCTAssertTrue(root.bounds.contains(text.convert(text.bounds, to: root)))
+                        XCTAssertEqual(notice.frame.midX, screen.visibleFrame.midX, accuracy: 1)
+                        XCTAssertFalse(notice.isKeyWindow)
+                        if language == .japanese, let folder = ProcessInfo.processInfo.environment["TABORA_UI_SNAPSHOT_DIR"] {
+                            RunLoop.main.run(until: Date().addingTimeInterval(0.07))
+                            let bitmap = try XCTUnwrap(root.bitmapImageRepForCachingDisplay(in: root.bounds))
+                            root.cacheDisplay(in: root.bounds, to: bitmap)
+                            let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+                            let name = "notice-\(appearance.rawValue)-\(enabled)-\(opaque).png"
+                            try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
+                        }
+                    }
+                }
             }
         }
     }

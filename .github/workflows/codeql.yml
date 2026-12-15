@@ -39,7 +39,7 @@ jobs:
           queries: security-extended
 
       - name: Build
-        run: swift build --product Tabora -c debug
+        run: swift build -c debug  # Include the installer and shared installation code.
 
       # The Objective-C private API bridge also requires manual review and
       # Clang analysis; the Swift query result is not a whole-project proof.

@@ -1,9 +1,18 @@
+import TaboraInstallKit
 import AppKit
 import ApplicationServices
 
 @main
 final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    private var session: SessionLock?
+    private var installationLock: SessionLock?
+    private var journal: InstallationJournal?
+    private var launchHandled = false
     private var applicationHasStarted = false
+    private var setupLanguage: AppLanguage? {
+        guard Bundle.main.bundleIdentifier == Product.official else { return nil }
+        return AppLanguage.hint(in: CommandLine.arguments)
+    }
     private var needsInitialSetup = false
     private var needsAppInformationNotice = false
     private var guide: SetupGuide?
@@ -64,36 +73,83 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     static func main() {
         let app = NSApplication.shared
-        let domain = Bundle.main.bundleIdentifier
-        let recordURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Tabora")
-            .appendingPathComponent(domain ?? "unbundled")
-            .appendingPathComponent("constraints-v1.json")
-        let needsSetup = InstallationLifecycle.needsSetup(
-            domain: domain, hasExistingRecords: FileManager.default.fileExists(atPath: recordURL.path)
-        )
-        if let domain, InstallationLifecycle.domains.contains(domain) {
-            AppSettings.shared.initializeAssistPreference(newInstallation: needsSetup)
-        }
         let delegate = TaboraApp()
-        delegate.needsInitialSetup = needsSetup
-        delegate.needsAppInformationNotice = AppInformationNotice.needsPresentation(domain: domain)
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
-        app.run()
+        withExtendedLifetime(delegate) { app.run() }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let identifier = Bundle.main.bundleIdentifier {
-            let currentPID = ProcessInfo.processInfo.processIdentifier
-            let alreadyRunning = NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-                .contains { $0.processIdentifier != currentPID }
-            if alreadyRunning {
-                NSApplication.shared.terminate(nil)
-                return
+        guard !launchHandled else { return }
+        launchHandled = true
+        let automatic = LaunchGate.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
+        let domain = Bundle.main.bundleIdentifier ?? ""
+        if domain == Product.preview {
+            LaunchGate.ask("launch.preview")
+            NSApp.terminate(nil)
+            return
+        }
+        guard InstallationLifecycle.domains.contains(domain) else {
+            // SwiftPM executables have no app bundle; do not let an unbundled copy
+            // install global hooks beside a running edition.
+            session = try? SessionLock("running.lock")
+            guard session != nil else { NSApp.terminate(nil); return }
+            startApplication()
+            return
+        }
+        if domain == Product.official && !LocalFiles.installed(Bundle.main.bundleURL) {
+            if !automatic { LaunchGate.ask("launch.location") }
+            NSApp.terminate(nil)
+            return
+        }
+        do {
+            session = try LaunchGate.acquire(domain: domain, automatic: automatic)
+            if session != nil && domain == Product.official {
+                installationLock = try SessionLock("install.lock")
+            }
+        } catch {
+            session = nil
+            if !automatic { LaunchGate.ask("launch.busy") }
+        }
+        guard session != nil else { NSApp.terminate(nil); return }
+        do {
+            let product = try Product(info: Bundle.main.infoDictionary ?? [:])
+            repeat {
+                do {
+                    journal = try InstallationJournal(current: product)
+                    break
+                } catch InstallError.older { throw InstallError.older }
+                catch {
+                    guard !automatic, LaunchGate.ask("launch.protected", action: "install.retry") else {
+                        NSApp.terminate(nil)
+                        return
+                    }
+                }
+            } while true
+        } catch {
+            if !automatic { LaunchGate.ask(error as? InstallError == .older ? "install.older" : "launch.protected") }
+            NSApp.terminate(nil)
+            return
+        }
+        guard let journal else { NSApp.terminate(nil); return }
+        do { try LoginOwnership.reconcile(domain: domain) }
+        catch {
+            if !automatic {
+                LaunchGate.warn(error as? InstallError == .conflict ? "launch.loginConflict" : "launch.loginCheckFailed")
             }
         }
+        needsInitialSetup = journal.value.phase == .initial
+        needsAppInformationNotice = AppInformationNotice.needsPresentation(domain: domain)
+        if !needsInitialSetup && journal.value.phase != .ready {
+            showGuide(upgrade: journal)
+            return
+        }
+        AppSettings.shared.initializeAssistPreference(newInstallation: needsInitialSetup)
+        if needsInitialSetup { UserDefaults.standard.set(false, forKey: InstallationLifecycle.completionKey) }
+        presentInitialOrStart()
+    }
 
+    @MainActor private func presentInitialOrStart() {
         if SetupGuide.supported(on: ProcessInfo.processInfo.operatingSystemVersion),
            needsInitialSetup || RecordingReturn.pending() == .guide {
             showGuide()
@@ -101,12 +157,13 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if needsInitialSetup || needsAppInformationNotice {
             let setup = InitialSetupWindowController(
+                language: (needsInitialSetup ? setupLanguage : nil) ?? L10n.language,
                 presentation: needsInitialSetup ? .initialSetup : .informationUpdate
             )
             setupWindow = setup
             setup.onComplete = { [weak self] in
                 self?.setupWindow = nil
-                self?.startApplication()
+                self?.finishSetup()
             }
             setup.showWindow(nil)
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -115,25 +172,42 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startApplication()
     }
 
-    @MainActor private func showGuide(panel: SetupPanel? = nil) {
+    @MainActor private func showGuide(panel: SetupPanel? = nil, upgrade: InstallationJournal? = nil) {
         if let guide { guide.show(); return }
         if panel != nil {
             settingsWindow.window?.orderOut(nil)
             controller.setApplicationUIVisible(true)
         }
-        let setup = SetupGuide(panel: panel, migrationAvailable: panel == nil && controller.groupSpaceMigrationRuntimeStatus.isAvailable)
+        let setup = SetupGuide(panel: panel, upgrade: upgrade)
+        if panel == nil, let setupLanguage,
+           needsInitialSetup || upgrade?.value.phase == .migration {
+            setup.language = setupLanguage
+        }
         guide = setup
         setup.onInterrupt = { NSApp.terminate(nil) }
         setup.onComplete = { [weak self] in
             guard let self else { return }
             self.guide = nil
-            if panel == nil { self.startApplication() }
+            if upgrade != nil {
+                AppSettings.shared.initializeAssistPreference(newInstallation: false)
+                self.presentInitialOrStart()
+            } else if panel == nil { self.finishSetup() }
             else {
                 self.controller.setApplicationUIVisible(false)
                 self.settingsWindow.show()
             }
         }
         setup.show()
+    }
+
+    @MainActor private func finishSetup() {
+        do {
+            if journal?.value.phase == .initial { try journal?.advance(.ready) }
+            startApplication()
+        } catch {
+            LaunchGate.ask("launch.protected")
+            NSApp.terminate(nil)
+        }
     }
 
     private func startApplication() {

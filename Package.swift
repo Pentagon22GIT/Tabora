@@ -5,11 +5,12 @@ let package = Package(
     name: "Tabora",
     defaultLocalization: "ja",
     platforms: [.macOS(.v13)],
-    products: [.executable(name: "Tabora", targets: ["Tabora"])],
+    products: [.executable(name: "Tabora", targets: ["Tabora"]),
+               .executable(name: "TaboraInstaller", targets: ["TaboraInstaller"])],
     targets: [
         .executableTarget(
             name: "Tabora",
-            dependencies: ["TaboraSkyLightBridge"],
+            dependencies: ["TaboraSkyLightBridge", "TaboraInstallKit"],
             resources: [
                 .process("Resources")
             ],
@@ -30,9 +31,11 @@ let package = Package(
                 .linkedFramework("Foundation")
             ]
         ),
+        .target(name: "TaboraInstallKit"),
+        .executableTarget(name: "TaboraInstaller", dependencies: ["TaboraInstallKit"]),
         .testTarget(
             name: "TaboraTests",
-            dependencies: ["Tabora"]
+            dependencies: ["Tabora", "TaboraInstallKit"]
         )
     ]
 )

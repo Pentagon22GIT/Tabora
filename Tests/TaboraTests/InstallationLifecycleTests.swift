@@ -41,6 +41,8 @@ final class InstallationLifecycleTests: XCTestCase {
     func testFreshInstallationRemainsPendingAfterLocalizationAndCancellation() {
         let defaults = MemoryInstallationDefaults()
         XCTAssertTrue(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
+        XCTAssertTrue(defaults.values.isEmpty)
+        defaults.set(false, forKey: InstallationLifecycle.completionKey)
         defaults.set("en", forKey: "appLanguage")
         XCTAssertTrue(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
         defaults.set(true, forKey: InstallationLifecycle.completionKey)
@@ -51,7 +53,7 @@ final class InstallationLifecycleTests: XCTestCase {
         defaults.set(false, forKey: "windowPreviewsEnabled")
         XCTAssertFalse(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
         XCTAssertEqual(defaults.values["windowPreviewsEnabled"] as? Bool, false)
-        XCTAssertEqual(defaults.values[InstallationLifecycle.completionKey] as? Bool, true)
+        XCTAssertNil(defaults.values[InstallationLifecycle.completionKey])
     }
     func testExistingRecordsAndUnbundledExecutablesDoNotStartSetup() {
         let defaults = MemoryInstallationDefaults()

@@ -1,3 +1,4 @@
+import TaboraInstallKit
 import AppKit
 import ApplicationServices
 
@@ -11,13 +12,13 @@ enum InstallationLifecycle {
                            hasExistingRecords: Bool = false) -> Bool {
         guard let domain, domains.contains(domain) else { return false }
         let stored = defaults.persistentDomain(forName: domain) ?? [:]
+        return needsSetup(stored: stored, records: hasExistingRecords)
+    }
+
+    // Legacy detection is deliberately read-only. Persist only after journal validation.
+    static func needsSetup(stored: [String: Any], records: Bool) -> Bool {
         if let completed = stored[completionKey] as? Bool { return !completed }
-        if !stored.isEmpty || hasExistingRecords {
-            defaults.set(true, forKey: completionKey)
-            return false
-        }
-        defaults.set(false, forKey: completionKey)
-        return true
+        return stored.isEmpty && !records
     }
 }
 
@@ -235,22 +236,39 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         if step == 0 { step = 1; render(); return }
+        // Legacy setup has no polling guide. Verify before any optional action.
+        guard AXIsProcessTrusted() else {
+            let alert = NSAlert()
+            alert.messageText = text("guide.control")
+            alert.informativeText = text("guide.controlRetry")
+            alert.addButton(withTitle: text("guide.open"))
+            alert.addButton(withTitle: text("guide.finder"))
+            alert.addButton(withTitle: text("cleanup.cancel"))
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: openAccessibility()
+            case .alertSecondButtonReturn: NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            default: break
+            }
+            return
+        }
         do {
             // Do not unregister a pre-existing login item when the default is OFF.
             if login.state == .on { try AppSettings.shared.setLaunchAtLogin(true) }
         } catch {
             let alert = NSAlert()
             alert.messageText = text("settings.general.launch_at_login.error.title")
-            alert.informativeText = error.localizedDescription
+            alert.informativeText = error as? InstallError == .conflict ? text("launch.loginConflict") : error.localizedDescription
             alert.runModal()
             return
         }
         AppSettings.shared.windowPreviewsEnabled = previews.state == .on
-        AppLanguage.persist(language)
+        AppLanguage.persist(language, defaults: defaults)
         L10n.language = language
         defaults.set(true, forKey: InstallationLifecycle.completionKey)
         AppInformationNotice.markViewed(defaults: defaults)
-        if previews.state == .on { _ = CGRequestScreenCaptureAccess() }
+        if previews.state == .on && !CGPreflightScreenCaptureAccess() {
+            _ = CGRequestScreenCaptureAccess()
+        }
         close()
         onComplete?()
     }

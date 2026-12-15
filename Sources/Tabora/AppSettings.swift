@@ -627,7 +627,9 @@ final class AppSettings {
     var launchAtLogin: Bool { SMAppService.mainApp.status == .enabled }
 
     func setLaunchAtLogin(_ enabled: Bool) throws {
-        try LoginItem.setEnabled(enabled)
+        if let id = Bundle.main.bundleIdentifier, InstallationLifecycle.domains.contains(id) {
+            try LoginOwnership.update(enabled, domain: id, service: SMAppService.mainApp)
+        } else { try LoginItem.setEnabled(enabled) }
         notify()
     }
 

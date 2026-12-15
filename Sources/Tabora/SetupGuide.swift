@@ -1,3 +1,4 @@
+import TaboraInstallKit
 import ApplicationServices
 import ServiceManagement
 import SwiftUI
@@ -29,7 +30,7 @@ enum SetupStage: String, Codable {
 // Pending choices are isolated from live preferences. After applying them,
 // resume only recording instructions or the final page, never reapply settings.
 struct SetupProgress: Codable {
-    private static let key = "initialSetupProgress.v1"
+    static let key = "initialSetupProgress.v1"
     let stage: SetupStage
     let language: AppLanguage
     let wantsCapture, login, gestures, migration: Bool
@@ -70,6 +71,14 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     private let defaults: UserDefaults
     nonisolated static func supported(on version: OperatingSystemVersion) -> Bool { version.majorVersion >= 26 }
 
+    // Recheck the live state at each boundary, even if polling just reported a grant.
+    private let controlGranted: () -> Bool
+    private let recordingGranted: () -> Bool
+    private var resumeAfterControl: SetupStage?
+    var isRecoveringControl: Bool { resumeAfterControl != nil }
+    private var deferredRecording = false
+    private var requestingPermission = false
+
     @Published var stage = SetupStage.welcome
     @Published var language = L10n.language
     @Published var trusted = false
@@ -77,15 +86,15 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     @Published var wantsCapture = AppSettings.shared.windowPreviewsEnabled
     @Published var login = false
     @Published var gestures = AppSettings.shared.gestureSnapEnabled
-    @Published var migration = AppSettings.shared.missionControlGroupMigrationEnabled
     @Published var selected = Set<String>()
     @Published var tiles: [Bool?] = Array(repeating: nil, count: 4)
     @Published var message = ""
     @Published var transitioning = false
+    let osVersion: OperatingSystemVersion
     let singlePanel: SetupPanel?
-    var firstRun: Bool { singlePanel == nil }
+    var firstRun: Bool { singlePanel == nil && upgrade == nil }
     @Published var loginError = false
-    let migrationAvailable: Bool
+    let upgrade: InstallationJournal?
     let installed: [SetupApplication]
     var onComplete: (() -> Void)?
     var onInterrupt: (() -> Void)?
@@ -106,11 +115,17 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     private var positionedWithAccess = false
     private var guideWidth: CGFloat { min(344, max(290, area.width * 0.29)) }
 
-    init(panel: SetupPanel? = nil, migrationAvailable: Bool, defaults: UserDefaults = .standard) {
+    init(panel: SetupPanel? = nil, upgrade: InstallationJournal? = nil, defaults: UserDefaults = .standard,
+         osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
+         controlGranted: @escaping () -> Bool = AXIsProcessTrusted,
+         recordingGranted: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
+        self.controlGranted = controlGranted
+        self.recordingGranted = recordingGranted
+        self.osVersion = osVersion
         self.defaults = defaults
         singlePanel = panel
-        self.migrationAvailable = migrationAvailable && AppSettings.shared.linkedResizeEnabled
-        installed = panel == nil ? SetupApplication.available(in: .shared) : []
+        self.upgrade = upgrade
+        installed = panel == nil && upgrade == nil ? SetupApplication.available(in: .shared) : []
         super.init()
         if let panel {
             stage = panel.stage
@@ -124,7 +139,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     func text(_ key: String) -> String { L10n.text(key, language: language) }
 
     func show() {
-        if window.contentView is NSHostingView<SetupGuideView> {
+        if window.contentView?.subviews.first is NSHostingView<SetupGuideView> {
             if window.isMiniaturized { window.deminiaturize(nil) }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -159,11 +174,10 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
                 if !committed {
                     login = progress.login
                     gestures = progress.gestures
-                    migration = progress.migration
                     selected = progress.selected.intersection(installed.map { $0.id })
                 }
                 wantsCapture = progress.wantsCapture
-                trusted = AXIsProcessTrusted()
+                trusted = controlGranted()
                 stage = progress.destination(trusted: trusted, hasCandidates: !installed.isEmpty,
                                              recordingReturn: RecordingReturn.pending(in: defaults) == .guide)
             } else if RecordingReturn.pending(in: defaults) == .guide {
@@ -173,25 +187,95 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
                 stage = .finish
             }
             if committed {
-                capture = wantsCapture && CGPreflightScreenCaptureAccess()
+                trusted = controlGranted()
+                if !completed && !trusted {
+                    resumeAfterControl = stage
+                    stage = .control
+                }
+                capture = trusted && wantsCapture && recordingGranted()
                 if capture { stage = .finish }
             }
         }
         let host = NSHostingView(rootView: SetupGuideView(guide: self))
         host.sizingOptions = []
-        window.contentView = host
+        // The outgoing snapshot must be a sibling, never a child of NSHostingView.
+        let container = NSView(frame: CGRect(origin: .zero, size: original.size))
+        host.frame = container.bounds
+        host.autoresizingMask = [.width, .height]
+        container.addSubview(host)
+        window.contentView = container
         window.setFrame(original, display: true)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         refreshDemoPlayback()
+        if let upgrade {
+            window.title = text("upgrade.title")
+            trusted = controlGranted()
+            if upgrade.value.phase == .recording || upgrade.value.phase == .control {
+                continueUpgrade(resuming: true)
+            }
+        }
         if firstRun {
-            if stage == .desktop || stage == .recording { go(stage, openingPanel: true) }
+            if stage.panel != nil { go(stage, openingPanel: true) }
             markArrivalIfNeeded()
         }
         if let singlePanel {
-            trusted = AXIsProcessTrusted()
-            capture = singlePanel == .recording && CGPreflightScreenCaptureAccess()
+            trusted = controlGranted()
+            capture = singlePanel == .recording && recordingGranted()
             go(singlePanel.stage, openingPanel: true)
+        }
+    }
+
+    // A resumed permission panel may observe the OS, but must never issue
+    // another request until the user explicitly chooses to do so.
+    static func upgradeDestination(trusted: Bool, wantsCapture: Bool, capture: Bool, skipCapture: Bool) -> SetupStage {
+        if !trusted { return .control }
+        if wantsCapture && !capture && !skipCapture { return .recording }
+        return .finish
+    }
+
+    func beginUpgrade() {
+        guard let upgrade, upgrade.value.phase == .migration, stage == .welcome else { return }
+        AppLanguage.persist(language, defaults: defaults)
+        L10n.language = language
+        continueUpgrade()
+    }
+
+    // "Check again" never prompts, reopens Settings or marks a missing permission granted.
+    func checkControl() {
+        guard stage == .control, !transitioning else { return }
+        trusted = controlGranted()
+        guard trusted else { message = text("guide.controlRetry"); return }
+        message = ""
+        if upgrade != nil { continueUpgrade() }
+        else if firstRun {
+            let destination = resumeAfterControl ?? .desktop
+            resumeAfterControl = nil
+            go(destination, openingPanel: destination == .recording)
+        }
+    }
+
+    func continueUpgrade(resuming: Bool = false, skipCapture: Bool = false) {
+        guard let upgrade, !completed, !transitioning else { return }
+        if skipCapture && stage == .recording { deferredRecording = true }
+        trusted = controlGranted()
+        do {
+            capture = trusted && wantsCapture && !deferredRecording && recordingGranted()
+            let destination = Self.upgradeDestination(trusted: trusted, wantsCapture: wantsCapture,
+                                                      capture: capture, skipCapture: deferredRecording)
+            if destination != .finish {
+                try upgrade.advance(destination == .control ? .control : .recording)
+                go(destination, openingPanel: resuming || stage == .recording)
+                return
+            }
+            try upgrade.advance(.ready)
+            RecordingReturn.guide.clear(in: defaults)
+            defaults.set(true, forKey: InstallationLifecycle.completionKey)
+            completed = true
+            go(.finish)
+        } catch {
+            timer?.invalidate()
+            message = text("launch.protected")
         }
     }
 
@@ -203,9 +287,9 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
 
     private func saveProgress(at destination: SetupStage? = nil) {
         guard firstRun, !completed else { return }
-        SetupProgress(stage: destination ?? stage, language: language,
+        SetupProgress(stage: destination ?? resumeAfterControl ?? stage, language: language,
                       wantsCapture: wantsCapture, login: login, gestures: gestures,
-                      migration: migration, selected: committed ? [] : selected).save(in: defaults)
+                      migration: false, selected: committed ? [] : selected).save(in: defaults)
     }
 
     func prepareForTermination() {
@@ -241,7 +325,9 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         stop()
         window.contentView = nil
-        if firstRun && !completed {
+        if upgrade != nil {
+            if completed { onComplete?() } else { onInterrupt?() }
+        } else if firstRun && !completed {
             // An explicit close is not the OS's quit-and-reopen action.
             RecordingReturn.guide.clear(in: defaults)
             saveProgress()
@@ -257,15 +343,15 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     }
 
     func finish() {
-        guard !firstRun || completed else { return }
+        guard singlePanel != nil || completed else { return }
         window.close()
     }
 
-    var shouldRequestCapture: Bool { wantsCapture && !CGPreflightScreenCaptureAccess() }
+    var shouldRequestCapture: Bool { wantsCapture && !recordingGranted() }
 
     func completeChoices() {
         guard firstRun, !committed else { return }
-        guard AXIsProcessTrusted() else { go(.permission); return }
+        guard controlGranted() else { go(.permission); return }
         let settings = AppSettings.shared
         let initialLogin = SMAppService.mainApp.status
         let changeLogin = login != (initialLogin == .enabled || initialLogin == .requiresApproval)
@@ -275,6 +361,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
             login = settings.launchAtLogin
             loginError = true
             go(.options)
+            if error as? InstallError == .conflict { message = text("launch.loginConflict") }
             return
         }
         do {
@@ -284,9 +371,6 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
             return
         }
         if settings.gestureSnapEnabled != gestures { settings.gestureSnapEnabled = gestures }
-        if migrationAvailable && settings.missionControlGroupMigrationEnabled != migration {
-            settings.missionControlGroupMigrationEnabled = migration
-        }
         if settings.windowPreviewsEnabled != wantsCapture { settings.windowPreviewsEnabled = wantsCapture }
         AppLanguage.persist(language, defaults: defaults)
         L10n.language = language
@@ -307,7 +391,13 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
 
     func go(_ next: SetupStage, openingPanel: Bool = false) {
         if let singlePanel, next != singlePanel.stage { return }
-        if committed && next != .finish && next != .recording { return }
+        if committed && next != .finish && next != .recording && !(next == .control && isRecoveringControl) { return }
+        if firstRun && committed && !completed && next == .finish && !controlGranted() {
+            trusted = false
+            resumeAfterControl = .finish
+            go(.control, openingPanel: true)
+            return
+        }
         timer?.invalidate()
         serial += 1
         let token = serial
@@ -324,7 +414,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
         }
         if next == .desktop { tiles = Array(repeating: nil, count: 4) }
         if next == .permission {
-            trusted = AXIsProcessTrusted()
+            trusted = controlGranted()
             if trusted && firstRun && stage == .welcome {
                 go(.desktop)
                 return
@@ -361,6 +451,7 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
         transitioning = duration > 0
         playback = DemoClock()
         stage = next
+        if firstRun && (next == .control || next == .recording) { saveProgress() }
         window.makeKeyAndOrderFront(nil)
         refreshDemoPlayback()
         if duration == 0 { markArrivalIfNeeded() }
@@ -375,55 +466,87 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
                 self.refreshDemoPlayback()
                 if duration > 0 { self.markArrivalIfNeeded() }
                 guard let panel = next.panel else { return }
-                self.openPanel(panel, requestPermission: !(openingPanel && self.firstRun && panel == .recording))
+                self.openPanel(panel, requestPermission: !openingPanel || self.singlePanel != nil)
             }
         }
     }
 
     func openPanel(_ panel: SetupPanel, requestPermission: Bool = true) {
-        guard stage.panel == panel else { return }
+        guard stage.panel == panel, window.delegate != nil, !requestingPermission else { return }
+        requestingPermission = true
+        defer { requestingPermission = false }
+        let token = serial
         timer?.invalidate()
         ready = false
         lastSettingsFrame = nil
         attempts = 0
-        if panel == .control && !AXIsProcessTrusted() {
+        if requestPermission && panel == .control && !controlGranted() {
             let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
             _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         }
-        if panel == .recording && requestPermission && !CGPreflightScreenCaptureAccess() {
-            let destination: RecordingReturn = firstRun ? .guide : .general
-            if !completed { destination.save(in: defaults) }
-            _ = CGRequestScreenCaptureAccess()
-            guard stage.panel == panel, window.delegate != nil else { return }
+        if panel == .recording, singlePanel == nil, !controlGranted() {
+            returnToControl()
+            return
         }
+        if panel == .recording && requestPermission && !recordingGranted() {
+            if !completed && upgrade == nil {
+                let destination: RecordingReturn = firstRun ? .guide : .general
+                destination.save(in: defaults)
+            }
+            _ = CGRequestScreenCaptureAccess()
+        }
+        guard token == serial, window.delegate != nil, stage.panel == panel else { return }
         message = system.open(panel) ? "" : text("guide.open_failed")
         timer = Timer.scheduledTimer(withTimeInterval: 0.55, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.poll() }
         }
     }
 
+    private func returnToControl() {
+        guard stage == .recording, singlePanel == nil else { return }
+        if upgrade != nil {
+            continueUpgrade(resuming: true)
+        } else if committed && !completed {
+            trusted = false
+            resumeAfterControl = .recording
+            go(.control, openingPanel: true)
+        } else {
+            go(.finish)
+        }
+    }
+
     private func poll() {
         guard let panel = stage.panel else { return }
-        let authorized = AXIsProcessTrusted()
+        let authorized = controlGranted()
         if trusted != authorized { trusted = authorized }
         if panel == .recording {
-            let allowed = CGPreflightScreenCaptureAccess()
+            if !authorized && singlePanel == nil { returnToControl(); return }
+            let allowed = recordingGranted()
             if capture != allowed { capture = allowed }
             if firstRun && allowed {
                 go(.finish)
                 return
             }
         }
-        if let settings = system.visibleFrame(), settings != lastSettingsFrame || authorized != positionedWithAccess {
+        // On older systems position the migration guide once, without moving System Settings.
+        let follow = Self.supported(on: osVersion)
+        if (follow || lastSettingsFrame == nil), let settings = system.visibleFrame(),
+           settings != lastSettingsFrame || authorized != positionedWithAccess {
             lastSettingsFrame = settings
             positionedWithAccess = authorized
-            if let frame = system.adjacentGuide(for: settings, allowMove: authorized),
+            if let frame = system.adjacentGuide(for: settings, allowMove: follow && authorized),
                 window.frame != frame
             {
                 window.setFrame(frame, display: true, animate: true)
             }
         }
         guard trusted else { return }
+        if !message.isEmpty && panel == .control { message = "" }
+        if upgrade != nil && (panel == .control || capture) {
+            // Changes observed in the background must not trigger another OS prompt.
+            continueUpgrade(resuming: true)
+            return
+        }
         if panel == .desktop && !ready && attempts < 5 {
             attempts += 1
             system.discover()

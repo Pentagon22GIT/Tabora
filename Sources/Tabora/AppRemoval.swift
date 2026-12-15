@@ -37,7 +37,7 @@ enum AppRemovalError: Error, LocalizedError {
 }
 
 /// No shell, privileged helper, path input from UI, glob, or recursive deletion.
-/// The only persisted product file is constraints-v1.json. Preview pixels are RAM-only.
+/// The installation journal is separate from constraints-v1.json. Preview pixels are RAM-only.
 enum AppRemoval {
     static func validateDomain(_ domain: String) throws {
         guard geteuid() != 0, InstallationLifecycle.domains.contains(domain) else {
@@ -45,7 +45,7 @@ enum AppRemoval {
         }
     }
 
-    private static func withConstraintFile(home: URL, domain: String,
+    private static func withConstraintFile(home: URL, domain: String, name: String = "constraints-v1.json",
                                            _ body: (Int32, String, stat) throws -> Void) throws {
         try validateDomain(domain)
         // Anchor each component to an open descriptor. Never follow a symlink,
@@ -72,7 +72,6 @@ enum AppRemoval {
               parent.st_mode & 0o022 == 0 else {
             throw AppRemovalError.unsafeTarget(domain)
         }
-        let name = "constraints-v1.json"
         var info = stat()
         guard fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
             if errno == ENOENT { return }
@@ -219,13 +218,22 @@ enum AppRemoval {
         if choice != .settings {
             try removeConstraints(home: home, domain: domain, dryRun: true)
         }
-        try removeLoginItemIfNeeded(choice)
+        if choice == .everything {
+            try withConstraintFile(home: home, domain: domain, name: "installation-v1.json") { _, _, _ in }
+        }
+        if choice == .everything || choice == .settings {
+            do { try LoginOwnership.update(false, domain: domain, service: SMAppService.mainApp) }
+            catch { throw AppRemovalError.loginItem(error) }
+        }
         if choice != .settings { try removeConstraints(home: home, domain: domain) }
         if choice != .constraints {
             try resetPreferences(domain: domain, preservingInstallationState: choice == .settings)
         }
         if choice == .everything {
             try validateApplication(applicationURL, domain: domain, home: home)
+            try withConstraintFile(home: home, domain: domain, name: "installation-v1.json") { parent, name, _ in
+                if unlinkat(parent, name, 0) != 0 { throw AppRemovalError.operation(name, errno) }
+            }
             // Recoverable removal of this exact bundle only. No Trash emptying.
             try FileManager.default.trashItem(at: applicationURL, resultingItemURL: nil)
         }

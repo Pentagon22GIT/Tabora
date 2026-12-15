@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SetupDemo: View {
-    enum Scene { case assist, subdivide, comparison, migration, menu }
+    enum Scene { case assist, subdivide, comparison, menu }
     let scene: Scene
     var width: CGFloat = 224
     @Environment(\.accessibilityReduceMotion) var reduce
@@ -14,7 +14,6 @@ struct SetupDemo: View {
             return Canvas { context, size in
                 context.scaleBy(x: size.width / 224, y: size.height / 140)
                 let screen = PreviewWindow.screenSize
-                let progress = SwipeDiagram.position(t)
                 switch scene {
                 case .comparison:
                     let left = CGRect(x: 6, y: 6, width: 132, height: 128)
@@ -30,15 +29,6 @@ struct SetupDemo: View {
                             Path(CGRect(x: 112 + offset, y: 6, width: 26 - offset, height: 128)),
                             with: .color(.red.opacity(0.24 * (1 - Double(alignment * alignment)))))
                     }
-                case .migration:
-                    for x in [6.0, 118.0] {
-                        context.fill(
-                            Path(roundedRect: CGRect(x: x, y: 6, width: 100, height: 64), cornerRadius: 5),
-                            with: .color(.secondary.opacity(0.14)))
-                    }
-                    let frame = CGRect(x: 12 + 112 * progress, y: 12 + sin(progress * .pi) * 50, width: 88, height: 52)
-                    PreviewWindow.drawGroup(context, area: frame, boundary: frame.midX)
-                    ResizeExample.pointer(context, at: CGPoint(x: frame.midX, y: frame.minY + 6))
                 case .menu:
                     PreviewWindow.drawGroup(context, area: CGRect(x: 6, y: 27, width: 212, height: 107), boundary: 112)
                     let target = CGPoint(x: 171, y: 13)

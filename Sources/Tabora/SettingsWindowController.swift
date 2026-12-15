@@ -1,3 +1,4 @@
+import TaboraInstallKit
 import ApplicationServices
 import AppKit
 import UniformTypeIdentifiers
@@ -2010,7 +2011,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             launchCheckbox.state = settings.launchAtLogin ? .on : .off
             let alert = NSAlert()
             alert.messageText = L10n.text("settings.general.launch_at_login.error.title")
-            alert.informativeText = L10n.text("settings.general.launch_at_login.error.detail")
+            alert.informativeText = L10n.text(error as? InstallError == .conflict ? "launch.loginConflict" : "settings.general.launch_at_login.error.detail")
             alert.runModal()
         }
     }

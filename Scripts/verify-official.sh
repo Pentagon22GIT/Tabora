@@ -16,11 +16,12 @@ fail() {
 [[ -f "$CONFIG" ]] || fail "公式署名設定がありません。"
 
 readonly EXPECTED_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :BundleIdentifier' "$CONFIG")"
-readonly CERTIFICATE_SHA1="$(/usr/libexec/PlistBuddy -c 'Print :CertificateSHA1' "$CONFIG" | /usr/bin/tr '[:lower:]' '[:upper:]')"
-[[ "$EXPECTED_BUNDLE_ID" == "dev.pent.Tabora" ]] || fail "想定外の公式Bundle IDです。"
-[[ "$CERTIFICATE_SHA1" =~ '^[0-9A-F]{40}$' ]] || fail "証明書SHA-1の形式が不正です。"
-[[ "$CERTIFICATE_SHA1" != "0000000000000000000000000000000000000000" ]] || fail "証明書SHA-1が未設定です。"
-
+source "$SCRIPT_DIR/developer-id.zsh"
+[[ "$EXPECTED_BUNDLE_ID" == "dev.pent.Tabora" ]] || fail "予期しないBundle IDです。"
+[[ "$(plutil -extract TaboraGeneration raw -o - "$APP/Contents/Info.plist")" == 1 &&
+   "$(plutil -extract TaboraSigning raw -o - "$APP/Contents/Info.plist")" == developerID-v1 ]] || fail "世代情報が一致しません。"
+[[ "$(plutil -extract CFBundleName raw -o - "$APP/Contents/Info.plist")" == Tabora &&
+   "$(plutil -extract CFBundleDisplayName raw -o - "$APP/Contents/Info.plist")" == Tabora ]] || fail "公式版のアプリ名が不正です。"
 readonly ACTUAL_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Contents/Info.plist")" == "$(<"$ROOT/BUILD_NUMBER")" ]] || fail "ビルド番号が一致しません。"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")" == "$(<"$ROOT/VERSION")" ]] || fail "バージョンが一致しません。"
@@ -49,14 +50,5 @@ ACTUAL_ARCHITECTURES="$(/usr/bin/lipo -archs "$APP/Contents/MacOS/Tabora")" || \
 readonly ACTUAL_ARCHITECTURES
 [[ "$ACTUAL_ARCHITECTURES" == "arm64 x86_64" || "$ACTUAL_ARCHITECTURES" == "x86_64 arm64" ]] || \
   fail "公式実行ファイルがUniversal 2（arm64/x86_64）ではありません。実際: $ACTUAL_ARCHITECTURES"
-/usr/bin/codesign --verify --strict --verbose=4 \
-  -R="identifier \"$EXPECTED_BUNDLE_ID\" and certificate leaf = H\"$CERTIFICATE_SHA1\"" "$APP"
-
-readonly SIGNATURE_DETAILS="$(/usr/bin/codesign -dvvv "$APP" 2>&1)"
-echo "$SIGNATURE_DETAILS" | /usr/bin/grep -E 'flags=.*runtime' >/dev/null || fail "Hardened Runtimeが有効ではありません。"
-
+tabora_verify_id "$APP" "$EXPECTED_BUNDLE_ID" || fail "Developer ID、チーム、タイムスタンプを確認してください。"
 echo "公式署名を検証しました。"
-echo "Path: $APP"
-echo "Bundle ID: $ACTUAL_BUNDLE_ID"
-echo "Certificate SHA-1: $CERTIFICATE_SHA1"
-/usr/bin/codesign -d -r- "$APP" 2>&1 | /usr/bin/sed -n '/designated =>/p'

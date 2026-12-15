@@ -1,14 +1,9 @@
 import Foundation
+import TaboraInstallKit
 
-enum AppLanguage: String, CaseIterable, Codable {
-    case japanese = "ja"
-    case english = "en"
-    case korean = "ko"
-    case simplifiedChinese = "zh-Hans"
-    case traditionalChinese = "zh-Hant"
+typealias AppLanguage = DistributionLanguage
 
-    static let defaultsKey = "appLanguage"
-
+extension DistributionLanguage {
     var localeIdentifier: String { rawValue }
 
     var displayName: String {
@@ -19,47 +14,9 @@ enum AppLanguage: String, CaseIterable, Codable {
         defaults: UserDefaults = .standard,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> AppLanguage {
-        if let stored = defaults.string(forKey: defaultsKey) {
-            guard let language = AppLanguage(rawValue: stored) else {
-                persist(.japanese, defaults: defaults)
-                return .japanese
-            }
-            persist(language, defaults: defaults)
-            return language
-        }
-
-        let language = initialLanguage(from: preferredLanguages.first)
+        let language = preferred(stored: defaults.string(forKey: defaultsKey), system: preferredLanguages)
         persist(language, defaults: defaults)
         return language
-    }
-
-    static func initialLanguage(from identifier: String?) -> AppLanguage {
-        guard let identifier else { return .japanese }
-        let normalized = identifier.replacingOccurrences(of: "_", with: "-")
-            .lowercased()
-
-        if normalized == "ja" || normalized.hasPrefix("ja-") {
-            return .japanese
-        }
-        if normalized == "en" || normalized.hasPrefix("en-") {
-            return .english
-        }
-        if normalized == "ko" || normalized.hasPrefix("ko-") {
-            return .korean
-        }
-        if normalized.contains("hant")
-            || normalized.hasPrefix("zh-tw")
-            || normalized.hasPrefix("zh-hk")
-            || normalized.hasPrefix("zh-mo") {
-            return .traditionalChinese
-        }
-        if normalized == "zh"
-            || normalized.contains("hans")
-            || normalized.hasPrefix("zh-cn")
-            || normalized.hasPrefix("zh-sg") {
-            return .simplifiedChinese
-        }
-        return .japanese
     }
 
     static func persist(_ language: AppLanguage, defaults: UserDefaults = .standard) {
@@ -141,5 +98,29 @@ enum L10n {
             return bundle
         }
         return Bundle.main
+    }
+}
+
+/// Keep the visible pane name, list and sequence together. The deep link still
+/// uses Privacy_Accessibility even when the visible name changes.
+struct PermissionInstructions {
+    let paneKey: String
+    let addKey: String
+    let steps: [String]
+    let noteKey: String
+    let listHint: String?
+    let scopeHint: String?
+
+    init(control: Bool, upgrading: Bool, version: OperatingSystemVersion) {
+        let twoLists = !control && version.majorVersion >= 14
+        paneKey = control ? WindowControlPermissionText.nameKey(for: version)
+            : twoLists ? "guide.recording" : "guide.recordingLegacy"
+        let scoped = paneKey == "guide.override"
+        addKey = scoped ? "guide.chooseApp" : upgrading ? "upgrade.add" : "guide.add"
+        listHint = twoLists ? "guide.screenList" : nil
+        scopeHint = scoped ? "guide.scope" : nil
+        let permission = scoped ? "guide.target" : "guide.enable"
+        steps = upgrading ? ["upgrade.remove", addKey, permission] : ["guide.allow", permission]
+        noteKey = control ? "guide.auth" : "guide.relaunch"
     }
 }

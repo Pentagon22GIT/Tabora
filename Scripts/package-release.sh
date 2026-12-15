@@ -5,10 +5,7 @@ readonly SCRIPT_DIR="${0:A:h}"
 readonly ROOT="${SCRIPT_DIR:h}"
 readonly VERSION="$(/usr/bin/tr -d '[:space:]' < "$ROOT/VERSION")"
 readonly EXPECTED_TAG="v$VERSION"
-readonly RELEASE_DIR="$ROOT/release/$EXPECTED_TAG"
-readonly ARCHIVE="$RELEASE_DIR/Tabora-$VERSION.zip"
-readonly CHECKSUM_FILE="$RELEASE_DIR/Tabora-$VERSION.sha256"
-readonly MANIFEST="$RELEASE_DIR/release-manifest.json"
+readonly PUBLISHED_DIR="$ROOT/release/$EXPECTED_TAG"
 
 fail() {
   echo "リリース作成失敗: $1" >&2
@@ -29,23 +26,31 @@ readonly CURRENT_TAG="$(/usr/bin/git -C "$ROOT" describe --tags --exact-match HE
 /usr/bin/git -C "$ROOT" verify-tag "$EXPECTED_TAG" >/dev/null 2>&1 || fail "タグ署名を検証できません。"
 
 [[ -z "${TABORA_BUILD_OUTPUT_DIR:-}" ]] || fail "Release作成では出力先を外部から指定できません。"
-[[ ! -e "$RELEASE_DIR" && ! -L "$RELEASE_DIR" ]] || fail "既存のRelease成果物は上書きしません。"
-/bin/mkdir -p "$ROOT/build"
-readonly BUILD_WORK="$(/usr/bin/mktemp -d "$ROOT/build/official-release.XXXXXX")"
-readonly APP="$BUILD_WORK/output/Tabora.app"
-TABORA_BUILD_OUTPUT_DIR="$BUILD_WORK/output" "$SCRIPT_DIR/build-official.sh"
-"$SCRIPT_DIR/verify-official.sh" "$APP"
-readonly SOURCE_REVISION="$(/usr/bin/git -C "$ROOT" rev-parse HEAD)"
-readonly APP_SOURCE_REVISION="$(/usr/libexec/PlistBuddy -c 'Print :TaboraSourceRevision' "$APP/Contents/Info.plist")"
-[[ "$APP_SOURCE_REVISION" == "$SOURCE_REVISION" ]] || \
-  fail "公式アプリのソースリビジョンがRelease対象コミットと一致しません。"
-
-/bin/mkdir -p "$ROOT/release"
-/bin/mkdir "$RELEASE_DIR"
-/usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP" "$ARCHIVE"
-
+[[ ! -e "$PUBLISHED_DIR" && ! -L "$PUBLISHED_DIR" ]] || fail "既存のRelease成果物は上書きしません。"
+"$SCRIPT_DIR/developer-id.zsh"
+"$SCRIPT_DIR/audit-distribution.py" --repo --tag "$EXPECTED_TAG"
+source "$SCRIPT_DIR/developer-id.zsh"
+CERTIFICATE_SHA1=$(tabora_signing_identity)
+readonly SOURCE_REVISION="$(git -C "$ROOT" rev-parse HEAD)"
+readonly BUILD_WORK="$ROOT/build/notary-$SOURCE_REVISION-$CERTIFICATE_SHA1"
+readonly IMAGE="$BUILD_WORK/Tabora.dmg"
+umask 077
+mkdir -p "$ROOT/build" "$ROOT/release"
+[[ ! -L "$BUILD_WORK" && ! -L "$IMAGE" ]] || fail "公証作業領域が不正です。"
+mkdir -p "$BUILD_WORK"
+if [[ ! -f "$IMAGE" ]]; then
+  [[ ! -e "$BUILD_WORK/submitted.sha256" ]] || fail "公証申請時のDMGが見つかりません。"
+  job=$(mktemp -d "$BUILD_WORK/build.XXXXXX")
+  TABORA_BUILD_OUTPUT_DIR="$job/output" "$SCRIPT_DIR/build-official.sh"
+  "$SCRIPT_DIR/create-dmg.sh" "$job/output/Tabora Installer.app" "$job/Tabora.dmg" official
+  mv -n "$job/Tabora.dmg" "$IMAGE"
+fi
+readonly RELEASE_DIR=$(mktemp -d "$BUILD_WORK/assets.XXXXXX")
+readonly ARCHIVE="$RELEASE_DIR/Tabora-$VERSION.dmg"
+readonly CHECKSUM_FILE="$RELEASE_DIR/Tabora-$VERSION.sha256"
+readonly MANIFEST="$RELEASE_DIR/release-manifest.json"
+"$SCRIPT_DIR/notarize.sh" "$IMAGE" "$ARCHIVE"
 readonly ARCHIVE_SHA256="$(/usr/bin/shasum -a 256 "$ARCHIVE" | /usr/bin/awk '{print $1}')"
-readonly CERTIFICATE_SHA1="$(/usr/libexec/PlistBuddy -c 'Print :CertificateSHA1' "$ROOT/Config/OfficialSigning.plist" | /usr/bin/tr '[:lower:]' '[:upper:]')"
 echo "$ARCHIVE_SHA256  $(/usr/bin/basename "$ARCHIVE")" > "$CHECKSUM_FILE"
 
 /usr/bin/plutil -create xml1 "$MANIFEST"
@@ -54,11 +59,17 @@ echo "$ARCHIVE_SHA256  $(/usr/bin/basename "$ARCHIVE")" > "$CHECKSUM_FILE"
 /usr/bin/plutil -insert sourceCommit -string "$SOURCE_REVISION" "$MANIFEST"
 /usr/bin/plutil -insert bundleIdentifier -string "dev.pent.Tabora" "$MANIFEST"
 /usr/bin/plutil -insert architectures -json '["arm64","x86_64"]' "$MANIFEST"
+/usr/bin/plutil -insert teamIdentifier -string "$TABORA_TEAM_ID" "$MANIFEST"
+/usr/bin/plutil -insert installerIdentifier -string dev.pent.Tabora.installer "$MANIFEST"
+/usr/bin/plutil -insert build -integer "$(/bin/cat "$ROOT/BUILD_NUMBER")" "$MANIFEST"
 /usr/bin/plutil -insert certificateSHA1 -string "$CERTIFICATE_SHA1" "$MANIFEST"
 /usr/bin/plutil -insert archiveName -string "$(/usr/bin/basename "$ARCHIVE")" "$MANIFEST"
 /usr/bin/plutil -insert archiveSHA256 -string "$ARCHIVE_SHA256" "$MANIFEST"
 /usr/bin/plutil -convert json "$MANIFEST"
 /usr/bin/plutil -p "$MANIFEST" >/dev/null
 
-echo "Release assets: $RELEASE_DIR"
+"$SCRIPT_DIR/audit-distribution.py" "$CHECKSUM_FILE" "$MANIFEST"
+[[ ! -e "$PUBLISHED_DIR" && ! -L "$PUBLISHED_DIR" ]]
+mv -n "$RELEASE_DIR" "$PUBLISHED_DIR"
+echo "Release assets: $PUBLISHED_DIR"
 echo "SHA-256: $ARCHIVE_SHA256"

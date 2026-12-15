@@ -41,6 +41,9 @@ jobs:
       - name: Verify Community identity
         run: |
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' 'build/community/Tabora Community.app/Contents/Info.plist')" = "dev.pent.Tabora.community"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' 'build/community/Tabora Community.app/Contents/Info.plist')" = "Tabora Community"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :TaboraGeneration' 'build/community/Tabora Community.app/Contents/Info.plist')" = "1"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :TaboraSigning' 'build/community/Tabora Community.app/Contents/Info.plist')" = "adhoc-v1"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' 'build/community/Tabora Community.app/Contents/Info.plist')" = "Tabora Community"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' 'build/community/Tabora Community.app/Contents/Info.plist')" = "Tabora"
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' 'build/community/Tabora Community.app/Contents/Info.plist')" = "$(cat VERSION)"

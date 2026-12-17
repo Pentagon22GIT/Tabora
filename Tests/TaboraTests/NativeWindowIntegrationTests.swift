@@ -958,9 +958,281 @@ final class NativeWindowIntegrationTests: XCTestCase {
                                    deliversNotification: false, unexpectedProxyFocus: true)
     }
 
+    func testSpaceNotificationKeepsValidatedDesktopAndTransformEvidence() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, managed, proxyID in
+            let proxy = controller.missionControlGroupProxyController
+            // The ordinary census excludes our test process as an overlay.
+            let snapshot = controller.windowService.windowOcclusionSnapshotOnScreen(
+                forExactSelections: Set(managed.map {
+                    WindowServerSelectionSnapshot(pid: $0.pid, windowID: $0.cgWindowID!)
+                }))
+            controller.updateGroupWindowServerEvidence(using: managed, windowServerSnapshot: snapshot)
+            XCTAssertEqual(controller.verifiedDesktopProxies().retained, [group.id])
+            let window = try XCTUnwrap(NSApp.window(withWindowNumber: Int(proxyID)))
+            proxy.retireUnownedProxies(preservingGroupIDs: [],
+                continuity: .init(behindFullscreen: [group.id]))
+            XCTAssertFalse(window.canBecomeKey)
+            proxy.retireUnownedProxies(preservingGroupIDs: [],
+                continuity: .init(visible: [group.id]))
+            XCTAssertFalse(window.canBecomeKey, "Space publication alone must not simulate a click")
+            let scaled = managed.enumerated().map { index, window in
+                WindowOcclusionSnapshot(windowID: window.cgWindowID!, pid: window.pid,
+                    frame: window.frame.applying(.init(scaleX: 0.5, y: 0.5)), zIndex: index, layer: 0)
+            }
+            for iteration in 0..<12 {
+                if iteration.isMultiple(of: 2) {
+                    proxy.retireUnownedProxies(preservingGroupIDs: [],
+                        continuity: .init(behindFullscreen: [group.id]))
+                } else {
+                    // This group never left its desktop. Revealing fullscreen
+                    // on a different display can still make this window key.
+                    XCTAssertTrue(window.canBecomeKey)
+                }
+                controller.handleActiveSpaceChange()
+                XCTAssertFalse(window.canBecomeKey)
+                window.delegate?.windowDidBecomeKey?(Notification(
+                    name: NSWindow.didBecomeKeyNotification, object: window))
+                XCTAssertFalse(proxy.hasPendingSelectionConfirmation)
+                // Both generic refresh and a different group's recovery can
+                // see the new Space before automatic focus has settled.
+                for unrelated in [Set<SnapGroupID>(), [SnapGroupID()]] {
+                    controller.refreshResizeHandles(using: managed, windowServerSnapshot: scaled,
+                        windowServerSnapshotCompleteness: .complete, recoveringDesktopGroupIDs: unrelated)
+                    XCTAssertTrue(controller.isPreservingGroupPresentationForWindowServerTransform)
+                    XCTAssertFalse(window.canBecomeKey)
+                    window.delegate?.windowDidBecomeKey?(Notification(name: NSWindow.didBecomeKeyNotification,
+                                                                     object: window))
+                    XCTAssertFalse(proxy.hasPendingSelectionConfirmation)
+                }
+                controller.refreshResizeHandles(using: managed, windowServerSnapshot: scaled,
+                    windowServerSnapshotCompleteness: .complete, recoveringDesktopGroupIDs: [group.id])
+                XCTAssertTrue(window.canBecomeKey)
+                XCTAssertEqual(proxy.spaceDescriptor(for: group.id)?.windowID, proxyID)
+                XCTAssertNil(controller.activeMissionControlProxyActivation)
+                XCTAssertFalse(proxy.hasPendingSelectionConfirmation)
+            }
+            controller.refreshResizeHandles(using: managed, windowServerSnapshot: snapshot,
+                                            windowServerSnapshotCompleteness: .complete)
+            XCTAssertEqual(controller.explicitGroupStore.group(id: group.id)?.state, .active)
+            XCTAssertEqual(proxy.spaceDescriptor(for: group.id)?.windowID, proxyID)
+            controller.lastGroupWindowServerEvidenceByIdentity.removeValue(forKey: managed[0].stableIdentity)
+            controller.handleActiveSpaceChange()
+            XCTAssertFalse(proxy.hasPresentation(for: group.id))
+            XCTAssertTrue(controller.lastGroupWindowServerEvidenceByIdentity.isEmpty)
+        }
+    }
+
+    func testEarlyDesktopRevealClickRequiresCurrentProxyAndAllMembers() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, managed, proxyID in
+            let proxy = controller.missionControlGroupProxyController
+            let window = try XCTUnwrap(NSApp.window(withWindowNumber: Int(proxyID)))
+            let normal = controller.windowService.windowOcclusionSnapshotOnScreen(
+                forExactSelections: Set(managed.map {
+                    WindowServerSelectionSnapshot(pid: $0.pid, windowID: $0.cgWindowID!)
+                }))
+            controller.updateGroupWindowServerEvidence(using: managed, windowServerSnapshot: normal)
+            let scale = CGAffineTransform(scaleX: 0.5, y: 0.5)
+            let tile = window.frame.applying(scale)
+            let center = CGPoint(x: tile.midX, y: tile.midY)
+            let members = managed.enumerated().map { i, w in
+                WindowOcclusionSnapshot(windowID: w.cgWindowID!, pid: w.pid,
+                    frame: w.frame.applying(scale), zIndex: i, layer: 0)
+            }
+            func surface(_ frame: CGRect, pid: pid_t = getpid()) -> WindowOcclusionSnapshot {
+                .init(windowID: proxyID, pid: pid, frame: frame, zIndex: 2, layer: 0)
+            }
+            let full = members + [surface(tile)]
+            func check(_ point: CGPoint, _ snapshot: [WindowOcclusionSnapshot],
+                       stale: Bool = false, cancel: Bool = false, accepts: Bool = false) {
+                controller.handleActiveSpaceChange()
+                XCTAssertFalse(window.canBecomeKey)
+                if cancel { controller.invalidatePendingOperations() }
+                let timestamp = stale ? 0 : ProcessInfo.processInfo.systemUptime
+                controller.recheckDesktopRevealClick(at: point, timestamp: timestamp, using: snapshot)
+                XCTAssertEqual(window.canBecomeKey, accepts)
+                XCTAssertFalse(proxy.hasPendingSelectionConfirmation)
+                XCTAssertNil(controller.activeMissionControlProxyActivation)
+            }
+            check(center, full, stale: true)
+            check(center, full, cancel: true)
+            check(CGPoint(x: tile.maxX + 5, y: tile.midY), full)
+            check(center, members)
+            check(center, members + [surface(tile, pid: getpid() + 1)])
+            check(center, members + [surface(window.frame)])
+            check(center, [members[0], surface(tile)])
+            check(center, normal + [surface(tile)])
+            // The ordinary transform detector also accepts enlargement.
+            // A fast click is only evidence for a scaled-down thumbnail.
+            let enlarged = managed.enumerated().map { i, w in
+                WindowOcclusionSnapshot(windowID: w.cgWindowID!, pid: w.pid,
+                    frame: w.frame.applying(.init(scaleX: 1.2, y: 1.2)), zIndex: i, layer: 0)
+            }
+            check(center, enlarged + [surface(tile)])
+            var stretched = tile
+            stretched.size.height = window.frame.height
+            check(center, members + [surface(stretched)])
+            check(center, full, accepts: true)
+        }
+    }
+
+    func testSpaceVerificationCancelsEarlierMissingWindowSample() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, windows, proxyID in
+            let normal = controller.windowService.windowOcclusionSnapshotOnScreen(
+                forExactSelections: Set(windows.map {
+                    WindowServerSelectionSnapshot(pid: $0.pid, windowID: $0.cgWindowID!)
+                }))
+            controller.updateGroupWindowServerEvidence(using: windows, windowServerSnapshot: normal)
+            controller.explicitGroupStore.suspendForSpaceTransition()
+            let id = try XCTUnwrap(windows.first?.cgWindowID)
+            controller.reconcileMissingExplicitGroupWindows(windowServerSnapshot: [],
+                exactLiveness: { _, candidate in candidate == id ? .missing : .alive })
+            XCTAssertEqual(controller.pendingFullscreenClosureChecks.count, 1)
+            // The Space notification resolves the exact physical windows before
+            // the next ordinary census. A later miss must start a new check.
+            controller.handleActiveSpaceChange()
+            XCTAssertEqual(controller.missionControlGroupProxyController
+                .validatedDesktopProxy(for: group)?.windowID, proxyID)
+            XCTAssertTrue(controller.pendingFullscreenClosureChecks.isEmpty)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            XCTAssertEqual(controller.explicitGroupStore.group(id: group.id)?.memberIDs, group.memberIDs)
+        }
+    }
+
+    func testFullscreenRevealRechecksTransientPhysicalLossAndStillRetiresClosedGroup() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, windows, proxyID in
+            let proxy = controller.missionControlGroupProxyController
+            let id = try XCTUnwrap(windows.first?.cgWindowID)
+            controller.explicitGroupStore.suspendForSpaceTransition()
+            proxy.retireUnownedProxies(preservingGroupIDs: [],
+                continuity: .init(behindFullscreen: [group.id]))
+            func observe(_ result: WindowLiveness) {
+                controller.reconcileMissingExplicitGroupWindows(windowServerSnapshot: [],
+                    exactLiveness: { _, candidate in candidate == id ? result : .alive })
+            }
+
+            // A later positive sample must cancel a pending negative one.
+            observe(.missing)
+            observe(.missing)
+            XCTAssertEqual(controller.pendingFullscreenClosureChecks.count, 1)
+            observe(.alive)
+            XCTAssertTrue(controller.pendingFullscreenClosureChecks.isEmpty)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            XCTAssertEqual(proxy.validatedDesktopProxy(for: group)?.windowID, proxyID)
+
+            for recovered in [WindowLiveness.alive, .unknown] {
+                var reads = 0
+                controller.reconcileMissingExplicitGroupWindows(windowServerSnapshot: [],
+                    exactLiveness: { _, candidate in
+                        guard candidate == id else { return .alive }
+                        reads += 1
+                        return reads == 1 ? .missing : recovered
+                    })
+                RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+                XCTAssertEqual(reads, 2)
+                XCTAssertEqual(controller.explicitGroupStore.group(id: group.id)?.memberIDs, group.memberIDs)
+                XCTAssertEqual(proxy.validatedDesktopProxy(for: group)?.windowID, proxyID)
+            }
+            observe(.missing)
+            XCTAssertTrue(proxy.hasPresentation(for: group.id))
+            RunLoop.main.run(until: Date().addingTimeInterval(0.12))
+            XCTAssertNil(controller.explicitGroupStore.group(id: group.id))
+            XCTAssertFalse(proxy.hasPresentation(for: group.id))
+            XCTAssertTrue(controller.lockedPlacements.isEmpty)
+        }
+    }
+
+    func testSelectionOnAnotherDisplayKeepsOnlyValidatedFullscreenPeerInert() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, _, proxyID in
+            let proxy = controller.missionControlGroupProxyController
+            let window = try XCTUnwrap(NSApp.window(withWindowNumber: Int(proxyID)))
+            proxy.retireUnownedProxies(preservingGroupIDs: [],
+                continuity: .init(behindFullscreen: [group.id]))
+            proxy.retireUnownedProxies(preservingGroupIDs: [],
+                continuity: .init(visible: [group.id]))
+            proxy.noteMissionControlTransitionObserved(groupID: group.id, desktopRevealConfirmed: true)
+            XCTAssertTrue(window.canBecomeKey)
+            proxy.cancelUnselectedTransitions(except: SnapGroupID())
+            XCTAssertEqual(proxy.validatedDesktopProxy(for: group)?.windowID, proxyID)
+            XCTAssertFalse(window.canBecomeKey)
+            window.delegate?.windowDidBecomeKey?(Notification(
+                name: NSWindow.didBecomeKeyNotification, object: window))
+            XCTAssertFalse(proxy.hasPendingSelectionConfirmation)
+            XCTAssertNil(controller.activeMissionControlProxyActivation)
+            proxy.retireUnownedProxies(preservingGroupIDs: [], continuity: .init())
+            XCTAssertFalse(proxy.hasPresentation(for: group.id))
+        }
+    }
+
+    func testTransientResultRechecksTransformBeforeReplacingNormalPixels() throws {
+        try assertSplitWindowClose(zones: [.leftHalf, .rightHalf], closedIndex: 0,
+                                   deliversNotification: false) { controller, group, managed, proxyID in
+            let proxy = controller.missionControlGroupProxyController
+            let view = try XCTUnwrap(NSApp.window(withWindowNumber: Int(proxyID))?.contentView)
+            func assertReplacement(_ expected: Bool) throws {
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                // Display color conversion can give a solid green test image
+                // a nonzero red channel. Distinguish it from both original
+                // panels (blue and orange) by hue, and verify each separately.
+                for x in [bitmap.pixelsWide / 4, 3 * bitmap.pixelsWide / 4] {
+                    let color = try XCTUnwrap(bitmap.colorAt(x: x, y: bitmap.pixelsHigh / 2)?
+                        .usingColorSpace(.sRGB))
+                    XCTAssertGreaterThan(color.alphaComponent, 0.9)
+                    let green = color.greenComponent
+                    XCTAssertEqual(green > 0.8 && green - max(color.redComponent, color.blueComponent) > 0.3,
+                                   expected, "Unexpected preview at x = \(x)")
+                    if !expected {
+                        let blueMinusRed = color.blueComponent - color.redComponent
+                        XCTAssertGreaterThan(x < bitmap.pixelsWide / 2 ? blueMinusRed : -blueMinusRed, 0.3)
+                    }
+                }
+            }
+            let rect = managed[0].frame
+            let context = try XCTUnwrap(CGContext(data: nil, width: Int(rect.width), height: Int(rect.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(red: 0, green: 1, blue: 0, alpha: 1))
+            context.fill(CGRect(origin: .zero, size: rect.size))
+            let fresh = try XCTUnwrap(context.makeImage())
+            let scaled = managed.enumerated().map { index, window in
+                WindowOcclusionSnapshot(windowID: window.cgWindowID!, pid: window.pid,
+                    frame: window.frame.applying(.init(scaleX: 0.5, y: 0.5)), zIndex: index, layer: 0)
+            }
+            proxy.update(groups: [group], visibleWindowsByIdentity: Dictionary(uniqueKeysWithValues:
+                managed.map { ($0.stableIdentity, $0) }), displayOrdinalsByGroupID: [group.id: 1],
+                structuralGroupIDs: [group.id], structuralMemberIDs: group.memberIDs,
+                structuralMemberIDsByGroupID: [group.id: group.memberIDs],
+                previewVisibilityEvaluationByGroupID: [group.id: .hot], previewsEnabled: true,
+                transientPreviewsEnabled: true, previewCacheByteLimit: 16 * 1024 * 1024,
+                previewProvider: { _, _ in nil }, transientPreviewProvider: { _, _ in fresh })
+            proxy.setDesktopPresentationStable(false)
+            for stillOpen in [false, true] {
+                let checked = self.expectation(description: "Revalidated before drawing")
+                proxy.currentTransitionAuthorization = { id in
+                    XCTAssertEqual(id, group.id)
+                    checked.fulfill()
+                    return stillOpen
+                }
+                proxy.beginTransientPreviewSession(targetGroupIDs: [group.id])
+                proxy.noteTransientMissionControlTransformObservation(windowServerSnapshot: scaled, now: 1)
+                proxy.noteTransientMissionControlTransformObservation(windowServerSnapshot: scaled, now: 1.1)
+                self.wait(for: [checked], timeout: 2)
+                try assertReplacement(stillOpen)
+                proxy.endTransientPreviewSession()
+                try assertReplacement(false)
+            }
+        }
+    }
+
     private func assertSplitWindowClose(zones: [SnapZone], closedIndex: Int,
                                        deliversNotification: Bool, minimizesMember: Bool = false,
-                                       verifyRevocation: Bool = false, unexpectedProxyFocus: Bool = false) throws {
+                                       verifyRevocation: Bool = false, unexpectedProxyFocus: Bool = false,
+                                       exerciseProxy: ((SnapController, SnapGroup, [ManagedWindow], CGWindowID) throws -> Void)? = nil) throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility required") }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
@@ -1079,6 +1351,10 @@ final class NativeWindowIntegrationTests: XCTestCase {
         proxy.onPreviewCacheReady = nil
         XCTAssertGreaterThan(abs(leftColor.redComponent - rightColor.redComponent), 0.3,
             "The proxy must contain both captured window images, not an empty placeholder")
+        if let exerciseProxy {
+            try exerciseProxy(controller, group, managed, descriptor.windowID)
+            return
+        }
         if verifyRevocation {
             proxy.setPreviewsEnabled(false)
             proxyWindow.displayIfNeeded()

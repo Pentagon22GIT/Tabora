@@ -499,6 +499,16 @@ enum GroupPresentationTransitionPolicy {
     static let defaultMinimumScaleDelta: CGFloat = 0.08
     static let defaultMaximumScaleAnisotropy: CGFloat = 0.04
 
+    // Presentation can survive either direction of a transform. Only a
+    // proportional reduction is positive evidence for an early thumbnail click.
+    static func isReducedThumbnail(_ frame: CGRect, from baseline: CGRect) -> Bool {
+        guard baseline.width > 1, baseline.height > 1 else { return false }
+        let widthScale = frame.width / baseline.width
+        let heightScale = frame.height / baseline.height
+        return min(widthScale, heightScale) <= 1 - defaultMinimumScaleDelta
+            && abs(widthScale - heightScale) <= defaultMaximumScaleAnisotropy
+    }
+
     static func observe(
         evidence: [GroupWindowServerEvidence],
         expectedMemberCount: Int,
@@ -742,8 +752,8 @@ struct SnapGroupStore {
         groupsByID[groupID] = group
     }
 
-    mutating func suspendForSpaceTransition() {
-        for groupID in Array(groupsByID.keys) {
+    mutating func suspendForSpaceTransition(excluding visible: Set<SnapGroupID> = []) {
+        for groupID in Array(groupsByID.keys) where !visible.contains(groupID) {
             guard var group = groupsByID[groupID] else { continue }
             group.state = .suspendedForSpaceTransition
             group.revision &+= 1

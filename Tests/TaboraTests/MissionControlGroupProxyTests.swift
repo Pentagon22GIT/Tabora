@@ -896,6 +896,92 @@ final class MissionControlGroupProxyTests: XCTestCase {
         )
     }
 
+    func testDesktopContinuityRequiresExactSpaceDisplayAndWindowMembership() throws {
+        let desktop = try XCTUnwrap(TaboraSpaceID(1))
+        let other = try XCTUnwrap(TaboraSpaceID(2))
+        let fullscreen = try XCTUnwrap(TaboraSpaceID(3))
+        let same = WindowSpaceMembership.known([desktop])
+        func retain(current: TaboraSpaceID, extraDisplays: Int = 0,
+                    member: WindowSpaceMembership? = nil, proxy: WindowSpaceMembership? = nil,
+                    secondID: CGWindowID = 12, displayMatches: Bool = true,
+                    userSpace: Bool? = true, duplicateDisplay: Bool = false) -> Bool {
+            let observation = WindowSpaceObservation(membersByStableIdentity: [
+                "a": .init(stableIdentity: "a", windowID: 11, membership: same),
+                "b": .init(stableIdentity: "b", windowID: secondID, membership: member ?? same)
+            ])
+            var displays = [ManagedDisplaySpaceTopology.Display(
+                managedDisplayIdentifier: "split", currentSpaceID: current,
+                spaceIDs: [desktop, other, fullscreen])]
+            for index in 0..<extraDisplays {
+                let space = TaboraSpaceID(UInt64(10 + index))!
+                displays.append(.init(managedDisplayIdentifier: "extra-\(index)",
+                    currentSpaceID: space, spaceIDs: duplicateDisplay ? [desktop, space] : [space]))
+            }
+            return MissionControlDesktopContinuityPolicy.canRetain(
+                memberIDs: ["a", "b"], observation: observation, proxyMembership: proxy ?? same,
+                topology: .init(displays: displays),
+                matchesDisplay: { displayMatches && $0 == "split" },
+                isUserSpace: { _ in userSpace }, isFullscreen: { $0 == fullscreen || $0.rawValue >= 10 })
+        }
+
+        for count in 0...3 {
+            XCTAssertTrue(retain(current: desktop, extraDisplays: count))
+            XCTAssertTrue(retain(current: fullscreen, extraDisplays: count))
+            XCTAssertFalse(retain(current: other, extraDisplays: count))
+        }
+        for current in [desktop, fullscreen] {
+            for bad in [WindowSpaceMembership.unknown, .known([]), .known([desktop, other]), .known([other])] {
+                XCTAssertFalse(retain(current: current, member: bad))
+                XCTAssertFalse(retain(current: current, proxy: bad))
+            }
+            XCTAssertFalse(retain(current: current, secondID: 11))
+            XCTAssertFalse(retain(current: current, displayMatches: false))
+            XCTAssertFalse(retain(current: current, userSpace: nil))
+            XCTAssertFalse(retain(current: current, userSpace: false))
+            XCTAssertFalse(retain(current: current, extraDisplays: 1, duplicateDisplay: true))
+        }
+    }
+
+    func testDesktopContinuityIsLocalToEachDisplayWithConcurrentGroups() throws {
+        // Each display has its own desktop, fullscreen Space and second desktop.
+        // Exercise every fullscreen combination and both enumeration orders.
+        for count in 1...4 {
+            let desktops = (0..<count).map { TaboraSpaceID(UInt64(1 + 3 * $0))! }
+            let fullscreen = (0..<count).map { TaboraSpaceID(UInt64(2 + 3 * $0))! }
+            let others = (0..<count).map { TaboraSpaceID(UInt64(3 + 3 * $0))! }
+            for mask in 0..<(1 << count) {
+                let displays = desktops.indices.map { i in
+                    ManagedDisplaySpaceTopology.Display(
+                        managedDisplayIdentifier: "screen-\(i)",
+                        currentSpaceID: mask & (1 << i) == 0 ? desktops[i] : fullscreen[i],
+                        spaceIDs: [desktops[i], fullscreen[i], others[i]])
+                }
+                for order in [displays, Array(displays.reversed())] {
+                    for i in desktops.indices {
+                        let topology = ManagedDisplaySpaceTopology(displays: order)
+                        func keep(_ desktop: TaboraSpaceID) -> Bool {
+                            let membership = WindowSpaceMembership.known([desktop])
+                            let observation = WindowSpaceObservation(membersByStableIdentity: [
+                                "a": .init(stableIdentity: "a", windowID: 11, membership: membership),
+                                "b": .init(stableIdentity: "b", windowID: 12, membership: membership)
+                            ])
+                            return MissionControlDesktopContinuityPolicy.canRetain(
+                                memberIDs: ["a", "b"], observation: observation,
+                                proxyMembership: membership, topology: topology,
+                                matchesDisplay: { $0 == "screen-\(i)" },
+                                isUserSpace: { !fullscreen.contains($0) },
+                                isFullscreen: { fullscreen.contains($0) })
+                        }
+                        XCTAssertTrue(keep(desktops[i]))
+                        XCTAssertEqual(topology.visibleSpaceIDs.contains(desktops[i]), mask & (1 << i) == 0)
+                        if count > 1 { XCTAssertFalse(keep(desktops[(i + 1) % count])) }
+                        if mask & (1 << i) == 0 { XCTAssertFalse(keep(others[i])) }
+                    }
+                }
+            }
+        }
+    }
+
     func testActiveSpaceCleanupPreservesOnlyNarrowSelectionOwnership() {
         let confirmationGroup = SnapGroupID()
         let activationGroup = SnapGroupID()

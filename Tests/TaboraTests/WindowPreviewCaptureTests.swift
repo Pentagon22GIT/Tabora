@@ -92,15 +92,44 @@ final class WindowPreviewCaptureTests: XCTestCase {
             bitsPerComponent: 8, bytesPerRow: 3200, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         for candidate in [try XCTUnwrap(context.makeImage()), wrong] {
-            XCTAssertNil(PreviewCaptureValidation.image(candidate, request: request, expectedSize: request.windowSize, shouldCapture: { true }))
+            XCTAssertNil(PreviewCaptureValidation.image(candidate, request: request, expectedSize: request.windowSize, isGroupPreview: true, shouldCapture: { true }))
         }
         for cancelAt in [1, 2, 3] {
             var checks = 0
-            let result = PreviewCaptureValidation.image(visible, request: request, expectedSize: request.windowSize) {
+            let result = PreviewCaptureValidation.image(visible, request: request, expectedSize: request.windowSize, isGroupPreview: true) {
                 checks += 1
                 return checks < cancelAt
             }
             XCTAssertEqual(result != nil, cancelAt == 3)
+        }
+    }
+
+    func testGroupCapturesRejectFaintFramesAndSmallOpaqueRemnants() throws {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 960, height: 600,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let bounds = CGRect(x: 0, y: 0, width: 960, height: 600)
+        func frame(alpha: CGFloat, rect: CGRect) throws -> CGImage {
+            context.clear(bounds)
+            context.setFillColor(CGColor(gray: 0, alpha: alpha))
+            context.fill(rect)
+            return try XCTUnwrap(context.makeImage())
+        }
+        let faint = try frame(alpha: 0.04, rect: bounds)
+        let remnant = try frame(alpha: 1, rect: CGRect(x: 120, y: 120, width: 20, height: 12))
+        let translucent = try frame(alpha: 0.35, rect: bounds)
+        let black = try frame(alpha: 1, rect: bounds)
+        XCTAssertNotNil(PreviewCaptureValidation.image(faint, request: nil, expectedSize: bounds.size,
+            isGroupPreview: false, shouldCapture: { true }))
+        for plan in [nil, request] {
+            for rejected in [faint, remnant] {
+                XCTAssertNil(PreviewCaptureValidation.image(rejected, request: plan,
+                    expectedSize: request.windowSize, isGroupPreview: plan == nil, shouldCapture: { true }))
+            }
+            for usable in [translucent, black] {
+                XCTAssertNotNil(PreviewCaptureValidation.image(usable, request: plan,
+                    expectedSize: request.windowSize, isGroupPreview: plan == nil, shouldCapture: { true }))
+            }
         }
     }
 
@@ -119,7 +148,7 @@ final class WindowPreviewCaptureTests: XCTestCase {
         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
         ctx.fill(CGRect(x: 17, y: 112, width: 551, height: 366))
         let tile = try XCTUnwrap(ctx.makeImage())
-        let recovered = try XCTUnwrap(PreviewCaptureValidation.image(tile, request: request, expectedSize: request.windowSize, shouldCapture: { true }))
+        let recovered = try XCTUnwrap(PreviewCaptureValidation.image(tile, request: request, expectedSize: request.windowSize, isGroupPreview: true, shouldCapture: { true }))
         XCTAssertEqual(Double(recovered.width), 551, accuracy: 17)
         XCTAssertEqual(Double(recovered.height), 366, accuracy: 11)
         var alpha = [UInt8](repeating: 0, count: 32 * 32 * 4)

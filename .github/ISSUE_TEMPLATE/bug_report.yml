@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Taboraバージョン
-      placeholder: "0.0.2"
+      description: 版番号を記入してください。分かる場合はビルド番号とエディション（公式版・Community版）もお知らせください。
     validations:
       required: true
   - type: input
@@ -24,7 +24,9 @@ body:
     id: steps
     attributes:
       label: 再現手順
-      description: 機密情報を含めず、最小限の手順を書いてください。
+      description: |
+        機密情報を含めず、最小限の手順を書いてください。
+        Mission Controlの問題では、画面の台数、どの画面で何を開いていたか、グループの枠と中の画像がそれぞれどう見えたかもお知らせください。
     validations:
       required: true
   - type: textarea

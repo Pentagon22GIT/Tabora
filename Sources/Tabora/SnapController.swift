@@ -769,6 +769,7 @@ final class SnapController {
         }
     }
     var explicitGroupStore = SnapGroupStore()
+    var pendingFullscreenClosureChecks: [WindowServerSelectionSnapshot: UUID] = [:]
     let missionControlGroupPresentationIsEnabled = true
     var isUserSessionActive = true {
         didSet { synchronizeManagedWindowLifecycle() }
@@ -808,6 +809,7 @@ final class SnapController {
     var snapPlacementInteractionGeneration: Int?
     var activeSnapPlacementContext: SnapPlacementContext?
     var interactionGeneration = 0
+    private var pendingDesktopReveal: (since: TimeInterval, proxies: [GroupSpaceProxyDescriptor])?
     var pendingPlacementSnapshots: [String: WindowSnapshot] = [:]
     var inFlightPlacementIDs: Set<String> = []
     var handleResizeSession: HandleResizeSession?
@@ -1129,6 +1131,7 @@ final class SnapController {
         groupSpaceMigrationReservationShadowObserver.resetAll()
         resetGroupSpaceMigrationForegroundIntents()
         lastGroupWindowServerEvidenceByIdentity.removeAll()
+        pendingFullscreenClosureChecks.removeAll()
         resetGroupPresentationTransitionRecovery()
         displayTopologyRecoveryDebtsByGroupID.removeAll()
         liveResizeScheduler.cancelAll()
@@ -2585,6 +2588,7 @@ final class SnapController {
                 return
             }
             dismissAssistPresentationForPointerDown()
+            recheckDesktopRevealClick(at: point, timestamp: event.timestamp)
             beginPendingDrag(
                 at: point,
                 eventHandlerWindowID: observedEventHandlerWindowID
@@ -6250,16 +6254,62 @@ final class SnapController {
         scheduleSelectionDrivenGroupRaise(expectedPID: nil)
     }
 
-    private func handleActiveSpaceChange() {
-        // Active Space changes occur both on true Mission Control exit and
-        // while the accepted destination is changing. Hide immediately, but
-        // do not terminate the reservation-owned observer scene. Its frozen
-        // capture baseline can independently prove either continued Mission
-        // Control geometry or the normal desktop on subsequent 10 Hz probes.
-        // Snapshot the narrow Proxy-selection owner before any environment
-        // cleanup mutates presentation. Migration presentation ownership is
-        // intentionally excluded: it owns its own observer/transport line but
-        // must not preserve unrelated Proxy surfaces or ordinary raises.
+    // During the first Space settlement, AppKit can focus any proxy without
+    // input. A real press can also arrive before the first scheduled refresh.
+    // Only unlock the exact transformed target. AppKit must still make it key
+    // and the ordinary selection confirmation must succeed.
+    func recheckDesktopRevealClick(
+        at point: CGPoint, timestamp: TimeInterval,
+        using suppliedSnapshot: [WindowOcclusionSnapshot]? = nil
+    ) {
+        guard let pending = pendingDesktopReveal, timestamp >= pending.since else { return }
+        pendingDesktopReveal = nil
+        let pid = ProcessInfo.processInfo.processIdentifier
+        var targets = Set<WindowServerSelectionSnapshot>()
+        for proxy in pending.proxies {
+            targets.insert(.init(pid: pid, windowID: proxy.windowID))
+            for id in proxy.memberIDs {
+                guard let member = lastGroupWindowServerEvidenceByIdentity[id],
+                      let windowID = member.windowID else { continue }
+                targets.insert(.init(pid: member.pid, windowID: windowID))
+            }
+        }
+        let snapshot = suppliedSnapshot ?? windowService.windowOcclusionSnapshotOnScreen(
+            forExactSelections: targets
+        )
+        let hits = pending.proxies.filter { proxy in
+            snapshot.contains {
+                $0.pid == pid && $0.windowID == proxy.windowID && $0.layer == 0
+                    && $0.frame.contains(point)
+                    && GroupPresentationTransitionPolicy.isReducedThumbnail(
+                        $0.frame, from: proxy.frame
+                    )
+            }
+        }
+        guard hits.count == 1, let proxy = hits.first,
+              let group = explicitGroupStore.group(id: proxy.groupID),
+              group.memberIDs == proxy.memberIDs,
+              missionControlGroupProxyController.validatedDesktopProxy(for: group)?.windowID
+                == proxy.windowID else { return }
+        for id in proxy.memberIDs {
+            guard let member = lastGroupWindowServerEvidenceByIdentity[id],
+                  let surface = snapshot.first(where: {
+                      $0.pid == member.pid && $0.windowID == member.windowID && $0.layer == 0
+                  }), GroupPresentationTransitionPolicy.isReducedThumbnail(
+                      surface.frame, from: member.expectedFrame
+                  ) else { return }
+        }
+        missionControlGroupProxyController.noteMissionControlTransitionObserved(
+            groupID: group.id, desktopRevealConfirmed: true
+        )
+    }
+
+    func handleActiveSpaceChange() {
+        let startedAt = ProcessInfo.processInfo.systemUptime
+        // This notification has no display identity. Determine which desktop
+        // surfaces are still valid before changing any interaction state.
+        let continuity = verifiedDesktopProxies()
+        let desktopGroups = continuity.retained
         let selectedActivation = activeMissionControlProxyActivation
         let cleanupDecision = MissionControlActiveSpaceCleanupPolicy.decision(
             confirmationOwnerGroupID: missionControlGroupProxyController
@@ -6286,11 +6336,18 @@ final class SnapController {
         }
         resizeHandleOverlay.hideAll()
         missionControlGroupProxyController.retireUnownedProxies(
-            preservingGroupIDs: cleanupDecision.preservedProxyGroupIDs
+            preservingGroupIDs: cleanupDecision.preservedProxyGroupIDs,
+            continuity: continuity
         )
-        lastGroupWindowServerEvidenceByIdentity.removeAll()
+        // Keep the normal-size baseline for transform detection, including
+        // while a fullscreen Space temporarily obscures the entire desktop.
+        // An obscured group still waits for normal desktop reconciliation.
+        lastGroupWindowServerEvidenceByIdentity = lastGroupWindowServerEvidenceByIdentity.filter {
+            guard let group = explicitGroupStore.group(containing: $0.key) else { return false }
+            return desktopGroups.contains(group.id)
+        }
         resetGroupPresentationTransitionRecovery()
-        explicitGroupStore.suspendForSpaceTransition()
+        explicitGroupStore.suspendForSpaceTransition(excluding: continuity.visible)
         // A Space transition is an environment event, not proof that the
         // staged member left its group. Quiesce pending work without converting
         // the gesture snapshot into a destructive departure commit. A restore
@@ -6316,6 +6373,9 @@ final class SnapController {
         suppressedEntryEdge = nil
         suppressedDisplayID = nil
 
+        let candidates = continuity.visible.subtracting(cleanupDecision.preservedProxyGroupIDs)
+            .compactMap { missionControlGroupProxyController.spaceDescriptor(for: $0) }
+        pendingDesktopReveal = candidates.isEmpty ? nil : (startedAt, candidates)
         let recoveryGeneration = interactionGeneration
         for delay in [0.15, 0.35, 0.75, 1.25] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
@@ -6324,8 +6384,11 @@ final class SnapController {
                       self.interactionGeneration == recoveryGeneration else {
                     return
                 }
+                self.pendingDesktopReveal = nil
                 _ = self.restoreStagedGroupDepartureIfPossible()
-                self.refreshResizeHandles()
+                // Only the current Space notification's settled observations
+                // may unlock retained proxies, including on other displays.
+                self.refreshResizeHandles(recoveringDesktopGroupIDs: continuity.visible)
             }
         }
 
@@ -6346,6 +6409,7 @@ final class SnapController {
         if finalizeStagedDeparture {
             finalizeStagedGroupDepartureIfNeeded()
         }
+        pendingDesktopReveal = nil
         interactionGeneration &+= 1
         gestureOptionPress = nil
         deferredPlainClickPoint = nil

@@ -87,12 +87,20 @@ final class SkyLightWindowSpaceBackend:
     }
 
     func isUserSpace(_ spaceID: TaboraSpaceID) -> Bool? {
+        spaceType(spaceID).map { $0 == 0 }
+    }
+
+    func isFullscreenSpace(_ spaceID: TaboraSpaceID) -> Bool {
+        spaceType(spaceID) == 4
+    }
+
+    private func spaceType(_ spaceID: TaboraSpaceID) -> Int? {
         guard capabilities.contains(.readSpaceType) else { return nil }
         var spaceType = 0
         guard TSLBridgeCopySpaceType(spaceID.rawValue, &spaceType) else {
             return nil
         }
-        return spaceType == 0
+        return spaceType
     }
 
     func managedDisplayIdentifier(for spaceID: TaboraSpaceID) -> String? {

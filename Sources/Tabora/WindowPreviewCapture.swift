@@ -28,7 +28,7 @@ struct PreviewFullSizeRequest {
 /// A full-sized transparent canvas is not a usable full-sized window capture.
 /// A bounded alpha reduction checks occupancy without retaining another image.
 enum PreviewImageContentPolicy {
-    static func windowContent(in image: CGImage, expectedSize: CGSize) -> CGImage? {
+    static func windowContent(in image: CGImage, expectedSize: CGSize, groupPreview: Bool) -> CGImage? {
         let side = 96
         var pixels = [UInt8](repeating: 0, count: side * side * 4)
         return pixels.withUnsafeMutableBytes { buffer in
@@ -37,7 +37,7 @@ enum PreviewImageContentPolicy {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return nil }
             context.interpolationQuality = .low
             context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-            var minX = side, minY = side, maxX = -1, maxY = -1, occupied = 0
+            var minX = side, minY = side, maxX = -1, maxY = -1, occupied = 0, visible = 0
             for y in 0..<side {
                 for x in 0..<side where buffer[(y * side + x) * 4 + 3] >= 8 {
                     minX = min(minX, x)
@@ -45,9 +45,13 @@ enum PreviewImageContentPolicy {
                     minY = min(minY, y)
                     maxY = max(maxY, y)
                     occupied += 1
+                    if buffer[(y * side + x) * 4 + 3] >= 32 { visible += 1 }
                 }
             }
-            guard occupied > 0 else { return nil }
+            // Before cropping, reject a fading canvas or isolated remnants.
+            // Require just 1% coverage at 1/8 opacity for a group replacement.
+            // Picker windows may intentionally contain very sparse content.
+            guard occupied > 0, !groupPreview || visible * 100 >= side * side else { return nil }
             let width = maxX - minX + 1, height = maxY - minY + 1
             // A rectangular window tile surrounded by transparent padding on
             // both axes. Keep full-span and intentionally sparse surfaces intact.
@@ -67,9 +71,10 @@ enum PreviewImageContentPolicy {
 
 enum PreviewCaptureValidation {
     static func image(_ captured: CGImage?, request: PreviewFullSizeRequest?,
-                      expectedSize: CGSize, shouldCapture: () -> Bool) -> CGImage? {
+                      expectedSize: CGSize, isGroupPreview: Bool, shouldCapture: () -> Bool) -> CGImage? {
         guard shouldCapture(), let captured,
-              let image = PreviewImageContentPolicy.windowContent(in: captured, expectedSize: expectedSize),
+              let image = PreviewImageContentPolicy.windowContent(in: captured,
+                  expectedSize: expectedSize, groupPreview: isGroupPreview || request != nil),
               request?.hasCompatibleAspect(image) != false, shouldCapture() else { return nil }
         return image
     }
@@ -181,7 +186,8 @@ enum WindowPreviewCaptureService {
             guard let pixels = pixelSize(size: size, scale: scale, target: fullSizeRequest?.targetPixelSize) else { return }
             let image = try? await screenshot(filter: filter, pixels: pixels, deadline: deadline, authorized: authorized)
             guard let validated = PreviewCaptureValidation.image(image, request: fullSizeRequest,
-                expectedSize: fullSizeRequest?.windowSize ?? size, shouldCapture: isCurrent),
+                expectedSize: fullSizeRequest?.windowSize ?? size,
+                isGroupPreview: isGroupPreview, shouldCapture: isCurrent),
                   authorized() else { return }
             reply.image = validated
         }

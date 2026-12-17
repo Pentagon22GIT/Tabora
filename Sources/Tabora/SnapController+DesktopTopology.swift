@@ -32,7 +32,90 @@ enum DisplayTopologyGroupRecoveryPolicy {
     static let maximumWatchdogGroupAttemptsPerTick = 2
 }
 
+struct MissionControlDesktopContinuity {
+    var visible = Set<SnapGroupID>()
+    var behindFullscreen = Set<SnapGroupID>()
+
+    var retained: Set<SnapGroupID> { visible.union(behindFullscreen) }
+}
+
+enum MissionControlDesktopContinuityPolicy {
+    static func canRetain(
+        memberIDs: Set<String>, observation: WindowSpaceObservation,
+        proxyMembership: WindowSpaceMembership, topology: ManagedDisplaySpaceTopology,
+        matchesDisplay: (String) -> Bool, isUserSpace: (TaboraSpaceID) -> Bool?,
+        isFullscreen: (TaboraSpaceID) -> Bool
+    ) -> Bool {
+        guard WindowSpaceSubjectIdentityPolicy.hasUniquePhysicalSurfaces(
+            memberIDs: memberIDs, observation: observation
+        ), case .knownSame(let desktop) = GroupSpaceMembershipPolicy.relationship(
+            memberIDs: memberIDs, observation: observation
+        ), proxyMembership.singleUserCandidate == desktop,
+           isUserSpace(desktop) == true else { return false }
+
+        let displays = topology.displays.filter { $0.spaceIDs.contains(desktop) }
+        guard displays.count == 1, let display = displays.first,
+              matchesDisplay(display.managedDisplayIdentifier) else { return false }
+        // Mission Control can reveal the underlying desktop from fullscreen.
+        // Keep its existing managed window there. Never move it to another Space.
+        return display.currentSpaceID == desktop || isFullscreen(display.currentSpaceID)
+    }
+}
+
 extension SnapController {
+    func verifiedDesktopProxies() -> MissionControlDesktopContinuity {
+        var continuity = MissionControlDesktopContinuity()
+        guard groupSpaceMigrationCanMonitor,
+              missionControlGroupProxyController.hasDesktopProxies,
+              let topology = windowSpaceBackend.managedDisplaySpaceTopology()
+        else { return continuity }
+
+        groups: for group in explicitGroupStore.groups {
+            guard !groupSpaceMigrationLine.owns(groupID: group.id),
+                  !groupSpaceMigrationLine.presentationIsQuarantined(groupID: group.id),
+                  let proxy = missionControlGroupProxyController.validatedDesktopProxy(for: group),
+                  let subjects = groupSpaceMigrationSubjects(
+                    groupID: group.id, presentedMemberIDs: proxy.memberIDs
+                  ) else { continue groups }
+            if case .degraded = group.state { continue groups }
+
+            let observation = windowSpaceBackend.observe(subjects: subjects)
+            for subject in subjects {
+                let id = subject.stableIdentity
+                guard let baseline = lastGroupWindowServerEvidenceByIdentity[id],
+                      baseline.stableIdentity == id, baseline.pid == subject.pid,
+                      let windowID = baseline.windowID, windowID != proxy.windowID,
+                      windowID == subject.cachedWindowID,
+                      windowID == observation.member(id)?.windowID,
+                      lockedPlacements[id]?.displayID == group.displayID,
+                      windowService.windowServerFrame(pid: subject.pid, windowID: windowID) != nil
+                else { continue groups }
+                // This exact, live surface breaks a sequence of misses even
+                // when the ordinary census has not run since Space recovery.
+                pendingFullscreenClosureChecks.removeValue(
+                    forKey: .init(pid: subject.pid, windowID: windowID)
+                )
+            }
+            let membership = windowSpaceBackend.membership(forWindowID: proxy.windowID)
+            guard let desktop = membership.singleUserCandidate,
+                  MissionControlDesktopContinuityPolicy.canRetain(
+                memberIDs: group.memberIDs, observation: observation,
+                proxyMembership: membership,
+                topology: topology, matchesDisplay: { identifier in
+                    guard let screen = self.screenForManagedDisplayIdentifier(identifier) else { return false }
+                    return self.displayID(for: screen) == group.displayID
+                }, isUserSpace: windowSpaceBackend.isUserSpace,
+                isFullscreen: windowSpaceBackend.isFullscreenSpace
+            ) else { continue groups }
+            if topology.visibleSpaceIDs.contains(desktop) {
+                continuity.visible.insert(group.id)
+            } else {
+                continuity.behindFullscreen.insert(group.id)
+            }
+        }
+        return continuity
+    }
+
     func recordCurrentDisplayGeometrySnapshot() {
         // Merge instead of replacing. macOS can publish several screen-change
         // notifications for one unplug sequence; preserving the last geometry

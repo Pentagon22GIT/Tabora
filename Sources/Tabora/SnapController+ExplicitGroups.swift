@@ -17,20 +17,59 @@ extension SnapController {
         for group in explicitGroupStore.groups {
             let hasClosedMember = group.memberIDs.contains { memberID in
                 guard let placement = lockedPlacements[memberID],
-                      let windowID = placement.cgWindowID,
-                      !present.contains(WindowServerSelectionSnapshot(
-                        pid: placement.pid, windowID: windowID
-                      )) else { return false }
+                      let windowID = placement.cgWindowID else { return false }
+                let key = WindowServerSelectionSnapshot(pid: placement.pid, windowID: windowID)
+                if present.contains(key) {
+                    pendingFullscreenClosureChecks.removeValue(forKey: key)
+                    return false
+                }
                 let liveness = exactLiveness?(placement.pid, windowID)
                     ?? windowService.physicalWindowLiveness(element: placement.element,
                         pid: placement.pid, windowID: windowID)
-                return liveness == .missing
+                if liveness == .alive { pendingFullscreenClosureChecks.removeValue(forKey: key) }
+                guard liveness == .missing else { return false }
+                // During fullscreen reveal even the exact all-Spaces lookup
+                // can briefly omit a live window. Only defer when the retained
+                // group and the AX element still identify this exact surface.
+                guard group.state == .suspendedForSpaceTransition,
+                      missionControlGroupProxyController.validatedDesktopProxy(for: group) != nil,
+                      RuntimeWindowIDResolver().resolve(placement.element) == windowID
+                else { return true }
+                confirmFullscreenClosure(key, memberID: memberID, group: group,
+                                         exactLiveness: exactLiveness)
+                return false
             }
             if hasClosedMember {
                 _ = retireExplicitGroup(ExplicitGroupDepartureSnapshot(
                     groupID: group.id, memberIDs: group.memberIDs
                 ))
             }
+        }
+    }
+
+    private func confirmFullscreenClosure(
+        _ key: WindowServerSelectionSnapshot, memberID: String, group: SnapGroup,
+        exactLiveness: ((pid_t, CGWindowID) -> WindowLiveness)?
+    ) {
+        guard pendingFullscreenClosureChecks[key] == nil else { return }
+        let check = UUID()
+        pendingFullscreenClosureChecks[key] = check
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            guard let self, self.pendingFullscreenClosureChecks[key] == check else { return }
+            self.pendingFullscreenClosureChecks.removeValue(forKey: key)
+            guard self.isControllerRunning, self.isEnabled, self.isUserSessionActive,
+                  let current = self.explicitGroupStore.group(id: group.id),
+                  current.memberIDs == group.memberIDs,
+                  current.placementRevision == group.placementRevision,
+                  let placement = self.lockedPlacements[memberID],
+                  placement.pid == key.pid, placement.cgWindowID == key.windowID else { return }
+            let result = exactLiveness?(key.pid, key.windowID)
+                ?? self.windowService.physicalWindowLiveness(
+                    element: placement.element, pid: key.pid, windowID: key.windowID)
+            guard result == .missing else { return }
+            _ = self.retireExplicitGroup(ExplicitGroupDepartureSnapshot(
+                groupID: group.id, memberIDs: group.memberIDs
+            ))
         }
     }
 

@@ -7,7 +7,8 @@ extension SnapController {
         windowServerSnapshot providedWindowServerSnapshot:
             [WindowOcclusionSnapshot]? = nil,
         windowServerSnapshotCompleteness providedSnapshotCompleteness:
-            WindowDiscoveryCompleteness? = nil
+            WindowDiscoveryCompleteness? = nil,
+        recoveringDesktopGroupIDs: Set<SnapGroupID> = []
     ) {
         let lifecycleObservation = providedWindowServerSnapshot == nil
             && isControllerRunning && isEnabled && isUserSessionActive
@@ -107,7 +108,8 @@ extension SnapController {
         )
         if shouldPreserveGroupPresentationDuringWindowServerTransform(
             visibleWindows: visibleWindows,
-            using: windowServerSnapshot
+            using: windowServerSnapshot,
+            recoveringDesktopGroupIDs: recoveringDesktopGroupIDs
         ) {
             // Mission Control owns the current visual transform. Keep both the
             // last validated static proxy and handle geometry intact, but make
@@ -485,7 +487,8 @@ extension SnapController {
 
     func shouldPreserveGroupPresentationDuringWindowServerTransform(
         visibleWindows: [ManagedWindow],
-        using providedSnapshot: [WindowOcclusionSnapshot]? = nil
+        using providedSnapshot: [WindowOcclusionSnapshot]? = nil,
+        recoveringDesktopGroupIDs: Set<SnapGroupID> = []
     ) -> Bool {
         guard missionControlGroupPresentationIsEnabled,
               !explicitGroupStore.groups.isEmpty else {
@@ -597,7 +600,10 @@ extension SnapController {
                 // to a safely presented proxy and is never read back as the
                 // controller's transform-preservation evidence.
                 missionControlGroupProxyController
-                    .noteMissionControlTransitionObserved(groupID: groupID)
+                    .noteMissionControlTransitionObserved(
+                        groupID: groupID,
+                        desktopRevealConfirmed: recoveringDesktopGroupIDs.contains(groupID)
+                    )
                 groupSpaceMigrationLine
                     .noteMissionControlTransformObserved(groupID: groupID)
             }

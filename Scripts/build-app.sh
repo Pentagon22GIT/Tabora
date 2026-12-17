@@ -119,7 +119,9 @@ for arch in ${=architectures}; do
 done
 
 /bin/mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-/bin/cp "$BIN" "$APP/Contents/MacOS/Tabora"
+# Keep debug paths in the local build products only. Sign the packaged copy below.
+/usr/bin/xcrun strip -S -o "$APP/Contents/MacOS/Tabora" "$BIN"
+"$SCRIPT_DIR/audit-distribution.py" "$APP/Contents/MacOS/Tabora"
 /bin/cp "$LOCALIZATION_ROOT/Tabora.icns" "$APP/Contents/Resources/"
 /bin/cp "$LOCALIZATION_ROOT/TaboraFont-Regular.otf" "$APP/Contents/Resources/"
 for LANGUAGE in ja en ko zh-Hans zh-Hant; do

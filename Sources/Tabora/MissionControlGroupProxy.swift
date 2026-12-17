@@ -1567,6 +1567,9 @@ final class MissionControlGroupProxyController {
             pendingTransientPreviewResults[result.groupID] = (generation, result)
             return
         }
+        // The main-queue completion can beat exit detection. Recheck this
+        // group at delivery, including results held across a mouse press.
+        guard currentTransitionAuthorization?(result.groupID) == true else { return }
         let stableMemberIDs = Set(plan.members.map(\.stableIdentity))
         guard stableMemberIDs.count == plan.members.count else { return }
         let frames = Dictionary(
@@ -1618,6 +1621,13 @@ final class MissionControlGroupProxyController {
 
     func hasPresentation(for groupID: SnapGroupID) -> Bool {
         windowsByGroupID[groupID] != nil
+    }
+
+    func validatedDesktopProxy(for group: SnapGroup) -> GroupSpaceProxyDescriptor? {
+        guard let window = windowsByGroupID[group.id],
+              window.canRetainDesktopPresentation,
+              window.presentedMemberIDs == group.memberIDs else { return nil }
+        return spaceDescriptor(for: group.id)
     }
 
     func spaceDescriptor(
@@ -1686,13 +1696,18 @@ final class MissionControlGroupProxyController {
         }
     }
 
-    /// Retires presentation that is unrelated to the exact Mission Control
-    /// selection handoff. Unlike hideAll(), this preserves the selected
-    /// managed surface and its candidate generation across Active Space
-    /// publication while still removing every unowned proxy immediately.
+    /// Keeping desktop pixels does not transfer selection authority.
     func retireUnownedProxies(
-        preservingGroupIDs preservedGroupIDs: Set<SnapGroupID>
+        preservingGroupIDs selectionOwners: Set<SnapGroupID>,
+        continuity: MissionControlDesktopContinuity
     ) {
+        let verifiedDesktopGroupIDs = continuity.retained
+        for groupID in verifiedDesktopGroupIDs.subtracting(selectionOwners) {
+            windowsByGroupID[groupID]?.retainDesktopPresentation(
+                behindFullscreen: continuity.behindFullscreen.contains(groupID)
+            )
+        }
+        let preservedGroupIDs = selectionOwners.union(verifiedDesktopGroupIDs)
         for groupID in Array(windowsByGroupID.keys) where
             !preservedGroupIDs.contains(groupID) {
             pendingTransientPreviewResults.removeValue(forKey: groupID)
@@ -1700,7 +1715,7 @@ final class MissionControlGroupProxyController {
             windowsByGroupID.removeValue(forKey: groupID)?.retire()
         }
         if let candidate = activeSelectionCandidate,
-           !preservedGroupIDs.contains(candidate.groupID) {
+           !selectionOwners.contains(candidate.groupID) {
             activeSelectionCandidate = nil
         }
     }
@@ -2104,8 +2119,12 @@ final class MissionControlGroupProxyController {
         }
     }
 
-    func noteMissionControlTransitionObserved(groupID: SnapGroupID) {
-        windowsByGroupID[groupID]?.noteMissionControlTransitionObserved()
+    func noteMissionControlTransitionObserved(
+        groupID: SnapGroupID, desktopRevealConfirmed: Bool
+    ) {
+        windowsByGroupID[groupID]?.noteMissionControlTransitionObserved(
+            desktopRevealConfirmed: desktopRevealConfirmed
+        )
     }
 
     func cancelSelectionTransition(for groupID: SnapGroupID) {
@@ -2149,11 +2168,14 @@ final class MissionControlGroupProxyController {
             return .rejected
         }
         activeSelectionCandidate = nil
-        for (candidateGroupID, window) in windowsByGroupID where
-            candidateGroupID != groupID {
-            window.cancelSelectionTransition()
-        }
+        cancelUnselectedTransitions(except: groupID)
         return disposition
+    }
+
+    func cancelUnselectedTransitions(except selectedGroupID: SnapGroupID) {
+        for (groupID, window) in windowsByGroupID where groupID != selectedGroupID {
+            window.cancelUnselectedTransition()
+        }
     }
 
     private func releaseSelectionConfirmation(
@@ -3201,6 +3223,23 @@ private final class MissionControlGroupProxyWindow: NSWindow, NSWindowDelegate {
         hasOrderingValidationDebt && !selectionWasDelivered
     }
 
+    var canRetainDesktopPresentation: Bool {
+        isSafelyPresented && !hasOrderingValidationDebt && allowsTransientPreviewMutation
+    }
+
+    // While revealing a desktop, AppKit can focus a proxy on ANY display,
+    // including one that never left its Space. Wait for this group's own
+    // settled transform or normal desktop update before accepting focus.
+    private var awaitsSpaceRecovery = false
+
+    private var retainedBehindFullscreen = false
+
+    func retainDesktopPresentation(behindFullscreen: Bool) {
+        if behindFullscreen { retainedBehindFullscreen = true }
+        transitionToken = nil
+        awaitsSpaceRecovery = true
+    }
+
     var allowsTransientPreviewMutation: Bool {
         !selectionWasDelivered
             && !selectionConfirmationIsPending
@@ -3238,7 +3277,7 @@ private final class MissionControlGroupProxyWindow: NSWindow, NSWindowDelegate {
         contentView = proxyView
     }
 
-    override var canBecomeKey: Bool { true }
+    override var canBecomeKey: Bool { !awaitsSpaceRecovery }
     override var canBecomeMain: Bool { false }
 
     func update(
@@ -3252,6 +3291,8 @@ private final class MissionControlGroupProxyWindow: NSWindow, NSWindowDelegate {
         // Do not demote that cover until the controller reports success or
         // explicitly cancels the bounded attempt.
         guard allowsPresentationMutation else { return }
+        awaitsSpaceRecovery = false
+        retainedBehindFullscreen = false
         level = .normal
         self.title = title
         normalPresentationTitle = title
@@ -3568,12 +3609,33 @@ private final class MissionControlGroupProxyWindow: NSWindow, NSWindowDelegate {
         }
     }
 
-    func noteMissionControlTransitionObserved() {
+    func noteMissionControlTransitionObserved(desktopRevealConfirmed: Bool) {
         guard isSafelyPresented else { return }
+        if awaitsSpaceRecovery {
+            // An unrelated refresh can see the scaled windows on the active
+            // Space just before AppKit restores focus. Do not treat that
+            // automatic focus as a Mission Control selection.
+            guard desktopRevealConfirmed, isOnActiveSpace else { return }
+            awaitsSpaceRecovery = false
+        }
         transitionToken = MissionControlTransitionTokenPolicy.make(
             groupID: groupID,
             presentationGeneration: presentationGeneration
         )
+    }
+
+    func cancelUnselectedTransition() {
+        // A different display won the selection. A suspended desktop has no
+        // visible windows from which to rebuild this validated proxy on exit.
+        // Revoke its input and temporary pixels, but keep its managed surface
+        // until Space reconciliation rechecks the members and their desktop.
+        guard retainedBehindFullscreen, canRetainDesktopPresentation, !isKeyWindow else {
+            cancelSelectionTransition()
+            return
+        }
+        discardTransientPreviews()
+        transitionToken = nil
+        awaitsSpaceRecovery = true
     }
 
     func cancelSelectionTransition() {
@@ -3599,7 +3661,7 @@ private final class MissionControlGroupProxyWindow: NSWindow, NSWindowDelegate {
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
-        guard !selectionWasDelivered,
+        guard !awaitsSpaceRecovery, !selectionWasDelivered,
               !selectionConfirmationIsPending else { return }
         if !MissionControlTransitionTokenPolicy.isValid(
             transitionToken,

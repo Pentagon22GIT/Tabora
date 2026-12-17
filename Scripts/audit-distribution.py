@@ -20,7 +20,13 @@ def inspect_text(raw):
 # from a whole Mach-O file would join unrelated strings across sections.
 WIDE = [re.compile(rb'(?:[ -~]' + padding + rb'){5,}[ -~]') for padding in (b'\0', b'\0\0\0')]
 
+# Check the prefix even when the account name contains non-ASCII characters.
+HOME_PREFIXES = tuple(('/Users' + '/').encode(enc) for enc in
+                      ('utf-8', 'utf-16le', 'utf-16be', 'utf-32le', 'utf-32be'))
+
 def inspect(data):
+    if any(prefix in data for prefix in HOME_PREFIXES):
+        raise ValueError('local user path')
     inspect_text(data)
     if b'\0' not in data:
         return

@@ -18,7 +18,8 @@ else
   exit 1
 fi
 mkdir -p "$INSTALLER/Contents/"{MacOS,Resources,SharedSupport}
-cp "$BIN" "$INSTALLER/Contents/MacOS/TaboraInstaller"
+/usr/bin/xcrun strip -S -o "$INSTALLER/Contents/MacOS/TaboraInstaller" "$BIN"
+"$ROOT/Scripts/audit-distribution.py" "$INSTALLER/Contents/MacOS/TaboraInstaller"
 cp -R "$APP/Contents/Resources/" "$INSTALLER/Contents/Resources/"
 ditto "$APP" "$INSTALLER/Contents/SharedSupport/Tabora.app"
 plutil -create xml1 "$INFO"

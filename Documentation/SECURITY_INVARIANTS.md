@@ -184,6 +184,7 @@
 2. 公式版は設定した Bundle ID と証明書に結び付けた designated requirement を満たす。
 3. private key、token、password、local secretをpublic repositoryへ入れない。
 4. Tabora certificate fingerprintが明示設定されていない場合、Official build verificationは失敗しなければならない。
+5. 本体とインストーラーは配布用の実行ファイルからデバッグ情報を取り除いて署名する。ローカルのユーザーディレクトリを示すパスを検出した場合は配布を停止する。
 
 
 ## グループの閉鎖と画像破棄

@@ -49,6 +49,36 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(restarts, 4)
     }
 
+    @MainActor
+    func testStatusMenuUsesPlainTitlesAndPreservesShortcuts() throws {
+        let app = TaboraApp()
+        let menu = app.makeStatusMenu()
+        let items = menu.items.filter { !$0.isSeparatorItem }
+        let groups = try XCTUnwrap(items.first(where: { $0.hasSubmenu })?.submenu)
+        XCTAssertEqual(items.count, 15)
+        XCTAssertEqual(groups.items.count, 2)
+        for item in items + groups.items {
+            XCTAssertNil(item.image, item.title)
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { XCTAssertEqual(item.preferredImageVisibility, .hidden) }
+            #endif
+            XCTAssertFalse(item.title.isEmpty)
+            XCTAssertTrue(item.target === app)
+        }
+        XCTAssertEqual(items.compactMap { $0.representedObject as? ShortcutAction },
+                       [.leftHalf, .rightHalf, .topHalf, .bottomHalf, .topLeft, .topRight,
+                        .bottomLeft, .bottomRight, .maximize, .restoreLast])
+        let pause = try XCTUnwrap(items.first)
+        TaboraApp.updatePauseItem(pause, enabled: false)
+        XCTAssertEqual(pause.title, L10n.text("menu.resume"))
+        XCTAssertNil(pause.image)
+        TaboraApp.updatePauseItem(pause, enabled: true)
+        XCTAssertEqual(pause.title, L10n.text("menu.pause"))
+        XCTAssertNil(pause.image)
+        TaboraApp.updateShortcutHints(in: menu, bindings: [:])
+        XCTAssertEqual(items.suffix(2).map { $0.keyEquivalent }, [",", "q"])
+    }
+
     func testMenuHintsFollowReassignmentAndClearingWithoutRegisteringAnotherHotkey() throws {
         let menu = NSMenu()
         let action = ShortcutAction.leftHalf
@@ -111,6 +141,7 @@ final class AppSettingsTests: XCTestCase {
                 L10n.text("settings.nav.gesture"),
                 L10n.text("settings.general.drag_detection.title"),
                 L10n.text("settings.category.commands"),
+                L10n.text("operations.title"),
                 L10n.text("settings.category.experimental")
             ]
         )

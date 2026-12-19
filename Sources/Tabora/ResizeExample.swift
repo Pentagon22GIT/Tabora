@@ -29,24 +29,11 @@ enum ResizeExample {
         let boundary = area.midX + area.width * 0.19 * progress
         PreviewWindow.drawGroup(ctx, area: area, boundary: boundary, mode: mode)
 
-        // Match the active guide and pill in Tabora’s ResizeHandleOverlay.
-        let scale: CGFloat = 0.65
-        let accent = Color(nsColor: InterfacePalette.resizeAccent)
         if style.showsSharedBoundary {
-            let thickness: CGFloat = style == .windows ? 6 : 3
-            let w = thickness * scale
-            ctx.fill(Path(roundedRect: CGRect(x:boundary-w/2,y:area.minY,width:w,height:area.height),cornerRadius:w/2),
-                     with:.color(accent))
+            drawBoundary(ctx, in: area, at: boundary, wide: style == .windows)
         }
         if style.showsCenterControl {
-            let w = 7 * scale
-            let h = 42 * scale
-            let handle = Path(roundedRect:CGRect(x:boundary-w/2,y:area.midY-h/2,width:w,height:h),cornerRadius:w/2)
-            ctx.drawLayer { layer in
-                layer.addFilter(.shadow(color: .black.opacity(0.24), radius: 3 * scale, y: scale))
-                layer.fill(handle, with: .color(accent))
-            }
-            ctx.stroke(handle, with:.color(Color(nsColor: InterfacePalette.handleOutline)), lineWidth:0.5 * scale)
+            drawHandle(ctx, at: CGPoint(x: boundary, y: area.midY), active: true)
         }
         let hotspot = CGPoint(x:boundary, y:area.midY + (style == .windows ? 19 : 0))
         if showsMarks {
@@ -58,6 +45,38 @@ enum ResizeExample {
             }
         }
         pointer(ctx, at:hotspot)
+    }
+
+    private static let scale: CGFloat = 0.65
+
+    static func drawBoundary(_ ctx: GraphicsContext, in area: CGRect, at coordinate: CGFloat,
+                             horizontal: Bool = false, wide: Bool = false) {
+        let w = (wide ? 6 : 3) * scale
+        let rect = horizontal
+            ? CGRect(x: area.minX, y: coordinate-w/2, width: area.width, height: w)
+            : CGRect(x: coordinate-w/2, y: area.minY, width: w, height: area.height)
+        ctx.fill(Path(roundedRect: rect, cornerRadius: w/2), with: .color(Color(nsColor: InterfacePalette.resizeAccent)))
+    }
+
+    static func drawHandle(_ ctx: GraphicsContext, at point: CGPoint, active: Bool) {
+        let w = 7 * scale
+        let h = 42 * scale
+        let handle = Path(roundedRect: CGRect(x: point.x-w/2, y: point.y-h/2, width: w, height: h), cornerRadius: w/2)
+        let tint = Color(nsColor: active ? InterfacePalette.resizeAccent : InterfacePalette.resizeHandle)
+        ctx.drawLayer { layer in
+            layer.addFilter(.shadow(color: .black.opacity(0.24), radius: 3 * scale, y: scale))
+            layer.fill(handle, with: .color(tint))
+        }
+        ctx.stroke(handle, with: .color(Color(nsColor: InterfacePalette.handleOutline)), lineWidth: 0.5 * scale)
+    }
+
+    static func click(_ ctx: GraphicsContext, at hotspot: CGPoint, progress pulse: CGFloat) {
+        let radius = 4 + 14 * pulse
+        let ring = Path(ellipseIn: CGRect(x: hotspot.x - radius, y: hotspot.y - radius,
+                          width: 2 * radius, height: 2 * radius))
+        ctx.fill(ring, with: .color(.white.opacity(0.23 * (1 - pulse))))
+        ctx.stroke(ring, with: .color(.black.opacity(0.5 * (1 - pulse))), lineWidth: 3)
+        ctx.stroke(ring, with: .color(.white.opacity(1 - pulse)), lineWidth: 1.6)
     }
 
     static func pointer(_ ctx: GraphicsContext, at point: CGPoint) {

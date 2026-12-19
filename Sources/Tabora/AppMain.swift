@@ -45,6 +45,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.controller.appExclusionsDidChange()
             self?.configureShortcuts()
         }
+        controller.onInputRestrictionsChanged = { [weak self] in self?.configureShortcuts() }
         controller.onConstraintMeasurementWillBegin = { [weak self] identity in
             self?.controller.beginConstraintMeasurement(windowIdentity: identity) ?? false
         }
@@ -161,9 +162,10 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 presentation: needsInitialSetup ? .initialSetup : .informationUpdate
             )
             setupWindow = setup
-            setup.onComplete = { [weak self] in
+            setup.onComplete = { [weak self, weak setup] in
+                let showOperations = setup?.openOperations == true
                 self?.setupWindow = nil
-                self?.finishSetup()
+                self?.finishSetup(showOperations: showOperations)
             }
             setup.showWindow(nil)
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -185,13 +187,14 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guide = setup
         setup.onInterrupt = { NSApp.terminate(nil) }
-        setup.onComplete = { [weak self] in
+        setup.onComplete = { [weak self, weak setup] in
             guard let self else { return }
+            let showOperations = setup?.openOperations == true
             self.guide = nil
             if upgrade != nil {
                 AppSettings.shared.initializeAssistPreference(newInstallation: false)
                 self.presentInitialOrStart()
-            } else if panel == nil { self.finishSetup() }
+            } else if panel == nil { self.finishSetup(showOperations: showOperations) }
             else {
                 self.controller.setApplicationUIVisible(false)
                 self.settingsWindow.show()
@@ -200,17 +203,17 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         setup.show()
     }
 
-    @MainActor private func finishSetup() {
+    @MainActor private func finishSetup(showOperations: Bool) {
         do {
             if journal?.value.phase == .initial { try journal?.advance(.ready) }
-            startApplication()
+            startApplication(showOperations: showOperations)
         } catch {
             LaunchGate.ask("launch.protected")
             NSApp.terminate(nil)
         }
     }
 
-    private func startApplication() {
+    private func startApplication(showOperations: Bool = false) {
         guard !applicationHasStarted else { return }
         applicationHasStarted = true
         gestures.target = { [weak self] in
@@ -221,18 +224,18 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if SettingsWindowController.ownsInput(NSApp.window(withWindowNumber: number)) { return nil }
             }
             guard let selection = c.windowService.windowServerSelectionSnapshot(),
-                  !c.isSnapExcluded(pid: selection.pid) else { return nil }
+                  !c.isSnapExcluded(pid: selection.pid, input: .gesture) else { return nil }
             return selection
         }
         gestures.bypassScroll = { [weak self] pid, point, began in
-            guard let controller = self?.controller, controller.hasAppExclusions else { return false }
-            if controller.isSnapExcluded(pid: pid) { return true }
+            guard let controller = self?.controller, controller.hasRestrictions(for: .gesture) else { return false }
+            if controller.isSnapExcluded(pid: pid, input: .gesture) { return true }
             if let front = NSWorkspace.shared.frontmostApplication,
-               controller.isSnapExcluded(pid: front.processIdentifier) { return true }
+               controller.isSnapExcluded(pid: front.processIdentifier, input: .gesture) { return true }
             guard began || pid <= 0, let hit = controller.windowService.windowOcclusionSnapshot().first(where: {
                 $0.layer >= 0 && $0.frame.contains(point)
             }) else { return false }
-            return controller.isSnapExcluded(pid: hit.pid)
+            return controller.isSnapExcluded(pid: hit.pid, input: .gesture)
         }
         controller.onActiveApplicationChange = { [weak self] in self?.configureShortcuts() }
         gestures.snap = { [weak self] zone, selection, press in
@@ -256,10 +259,13 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in self?.configureShortcuts() }
+        controller.pickerKeyboardEnabled = true
         controller.start()
         configureGesture()
-        if RecordingReturn.pending() == .general {
-            settingsWindow.show()
+        if showOperations {
+            settingsWindow.show(destination: .page(.guide))
+        } else if RecordingReturn.pending() == .general {
+            settingsWindow.show(destination: .page(.general))
             RecordingReturn.general.clear()
         }
     }
@@ -272,42 +278,68 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if applicationHasStarted { controller.stop() }
     }
 
+    nonisolated static let statusSymbol = "rectangle.split.2x1"
+
     private func configureStatusItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.button?.image = NSImage(systemSymbolName: "rectangle.split.2x1", accessibilityDescription: "Tabora")
+        statusItem.button?.image = NSImage(systemSymbolName: Self.statusSymbol, accessibilityDescription: "Tabora")
 
+        statusItem.menu = makeStatusMenu()
+    }
+
+    func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: L10n.text("menu.pause"), action: #selector(toggleEnabled(_:)), keyEquivalent: "")
+        @discardableResult
+        func add(_ title: String, _ action: Selector?, key: String = "",
+                 in parent: NSMenu, shortcut: ShortcutAction? = nil) -> NSMenuItem {
+            let item = parent.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.target = self
+            #if compiler(>=6.4)
+            if #available(macOS 27.0, *) { item.preferredImageVisibility = .hidden }
+            #endif
+            // Resolve and clear any lazily supplied AppKit symbol (e.g. Settings).
+            if item.image != nil { item.image = nil }
+            item.representedObject = shortcut
+            return item
+        }
+        func placement(_ zone: SnapZone, _ selector: Selector) {
+            add(zone.displayName, selector, in: menu, shortcut: ShortcutAction(rawValue: zone.rawValue))
+        }
+
+        add(L10n.text("menu.pause"), #selector(toggleEnabled(_:)), in: menu)
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("zone.left_half"), action: #selector(snapLeft), keyEquivalent: "").representedObject = ShortcutAction.leftHalf
-        menu.addItem(withTitle: L10n.text("zone.right_half"), action: #selector(snapRight), keyEquivalent: "").representedObject = ShortcutAction.rightHalf
-        menu.addItem(withTitle: L10n.text("zone.top_half"), action: #selector(snapTop), keyEquivalent: "").representedObject = ShortcutAction.topHalf
-        menu.addItem(withTitle: L10n.text("zone.bottom_half"), action: #selector(snapBottom), keyEquivalent: "").representedObject = ShortcutAction.bottomHalf
+        placement(.leftHalf, #selector(snapLeft))
+        placement(.rightHalf, #selector(snapRight))
+        placement(.topHalf, #selector(snapTop))
+        placement(.bottomHalf, #selector(snapBottom))
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("zone.top_left"), action: #selector(snapTopLeft), keyEquivalent: "").representedObject = ShortcutAction.topLeft
-        menu.addItem(withTitle: L10n.text("zone.top_right"), action: #selector(snapTopRight), keyEquivalent: "").representedObject = ShortcutAction.topRight
-        menu.addItem(withTitle: L10n.text("zone.bottom_left"), action: #selector(snapBottomLeft), keyEquivalent: "").representedObject = ShortcutAction.bottomLeft
-        menu.addItem(withTitle: L10n.text("zone.bottom_right"), action: #selector(snapBottomRight), keyEquivalent: "").representedObject = ShortcutAction.bottomRight
-        menu.addItem(withTitle: L10n.text("zone.maximize"), action: #selector(maximize), keyEquivalent: "").representedObject = ShortcutAction.maximize
+        placement(.topLeft, #selector(snapTopLeft))
+        placement(.topRight, #selector(snapTopRight))
+        placement(.bottomLeft, #selector(snapBottomLeft))
+        placement(.bottomRight, #selector(snapBottomRight))
+        placement(.maximize, #selector(maximize))
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("command.restore_last"), action: #selector(restoreLast), keyEquivalent: "").representedObject = ShortcutAction.restoreLast
+        add(ShortcutAction.restoreLast.title, #selector(restoreLast), in: menu, shortcut: .restoreLast)
         let groups = NSMenu()
-        groups.addItem(withTitle: L10n.text("menu.detach_window"), action: #selector(detachFocusedWindowFromGroup), keyEquivalent: "").target = self
-        groups.addItem(withTitle: L10n.text("menu.clear_locks"), action: #selector(clearLocks), keyEquivalent: "").target = self
-        menu.addItem(withTitle: L10n.text("guide.groups"), action: nil, keyEquivalent: "").submenu = groups
+        add(L10n.text("menu.detach_window"), #selector(detachFocusedWindowFromGroup), in: groups)
+        add(L10n.text("menu.clear_locks"), #selector(clearLocks), in: groups)
+        add(L10n.text("guide.groups"), nil, in: menu).submenu = groups
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("menu.check_updates"), action: #selector(checkForUpdates), keyEquivalent: "")
-        menu.addItem(withTitle: L10n.text("menu.settings"), action: #selector(openSettings), keyEquivalent: ",")
+        add(L10n.text("menu.check_updates"), #selector(checkForUpdates), in: menu)
+        add(L10n.text("menu.settings"), #selector(openSettings), key: ",", in: menu)
         menu.addItem(.separator())
-        menu.addItem(withTitle: L10n.text("menu.quit"), action: #selector(quit), keyEquivalent: "q")
-        menu.items.forEach { $0.target = self }
+        add(L10n.text("menu.quit"), #selector(quit), key: "q", in: menu)
         menu.delegate = self
-        statusItem.menu = menu
+        return menu
+    }
+
+    static func updatePauseItem(_ item: NSMenuItem, enabled: Bool) {
+        item.title = L10n.text(enabled ? "menu.pause" : "menu.resume")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.items.first?.title = L10n.text(controller.isEnabled ? "menu.pause" : "menu.resume")
-        Self.updateShortcutHints(in: menu, bindings: AppSettings.shared.shortcuts)
+        if let item = menu.items.first { Self.updatePauseItem(item, enabled: controller.isEnabled) }
+        Self.updateShortcutHints(in: menu, bindings: availableBindings(AppSettings.shared.shortcuts))
     }
 
     static func updateShortcutHints(in menu: NSMenu, bindings: [ShortcutAction: ShortcutBinding]) {
@@ -345,12 +377,17 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    private func availableBindings(_ bindings: [ShortcutAction: ShortcutBinding]) -> [ShortcutAction: ShortcutBinding] {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier else { return bindings }
+        return controller.availableBindings(bindings, for: pid)
+    }
+
     private func configureShortcuts() {
         let frontExcluded = NSWorkspace.shared.frontmostApplication.map {
             controller.isSnapExcluded(pid: $0.processIdentifier)
         } ?? false
         guard !shortcutRecording, !frontExcluded else { shortcutManager.clear(); return }
-        shortcutManager.register(bindings: AppSettings.shared.enabledShortcuts) { [weak self] action in
+        shortcutManager.register(bindings: availableBindings(AppSettings.shared.enabledShortcuts)) { [weak self] action in
             guard let self, self.controller.isControllerRunning, self.controller.isUserSessionActive,
                   !self.controller.isApplicationInteractionSuppressed,
                   !(NSApp.isActive && SettingsWindowController.ownsInput(NSApp.keyWindow)) else { return }
@@ -364,6 +401,8 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
             } else if action == .restoreLast {
                 self.controller.restoreLast()
             } else if let zone = action.zone {
+                if let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                   self.controller.isSnapExcluded(pid: pid, input: .shortcut) { return }
                 self.controller.snapFocusedWindow(to: zone, input: .shortcut)
             }
         }
@@ -400,9 +439,7 @@ final class TaboraApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleEnabled(_ sender: NSMenuItem) {
         controller.isEnabled.toggle()
-        sender.title = controller.isEnabled
-            ? L10n.text("menu.pause")
-            : L10n.text("menu.resume")
+        Self.updatePauseItem(sender, enabled: controller.isEnabled)
     }
 
     @objc private func snapLeft() { controller.snapFocusedWindow(to: .leftHalf, input: .menu) }

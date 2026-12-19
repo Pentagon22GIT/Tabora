@@ -3,6 +3,10 @@ import XCTest
 @testable import Tabora
 
 final class PlacementWindowIntegrationTests: XCTestCase {
+    func testOptionTogglePersistsThroughReleaseAndTab() throws {
+        try exercisePlacement(threeSlots: false, toggleLayout: true)
+    }
+
     func testSplitRatioSlidersUpdateIndependentDisplayPreference() throws {
         _ = NSApplication.shared
         let domain = UUID().uuidString
@@ -238,7 +242,7 @@ final class PlacementWindowIntegrationTests: XCTestCase {
         }
     }
 
-    private func exercisePlacement(threeSlots: Bool, externalCandidateOnOtherDisplay: Bool? = nil, constrained: Bool = false, overlapping: Bool = false, cancelPartial: Bool = false, candidatesExhausted: Bool = false, subdivision: SnapZone? = nil, stageDrag: Bool = false, ownSlot: Bool = false, wideMinimum: Bool = false, movePeerBeforeExchange: Bool = false, combinedExchange: Bool = false, maximizeMemberInput: SnapInput? = nil, reassign: Bool = false, maximumWidth: Bool = false, freelyResizable: Bool = false, recordedMaximum: Bool = false, measuresBounds: Bool = false, partialDeparture: Bool = false, ordinaryCorner: Bool = false, knownExternalMinimum: Bool = false, initialLeftWidthFraction: CGFloat? = nil, fixedStyle: String? = nil, excludedApp: Bool = false) throws {
+    private func exercisePlacement(threeSlots: Bool, externalCandidateOnOtherDisplay: Bool? = nil, constrained: Bool = false, overlapping: Bool = false, cancelPartial: Bool = false, candidatesExhausted: Bool = false, subdivision: SnapZone? = nil, stageDrag: Bool = false, ownSlot: Bool = false, wideMinimum: Bool = false, movePeerBeforeExchange: Bool = false, combinedExchange: Bool = false, maximizeMemberInput: SnapInput? = nil, reassign: Bool = false, maximumWidth: Bool = false, freelyResizable: Bool = false, recordedMaximum: Bool = false, measuresBounds: Bool = false, partialDeparture: Bool = false, ordinaryCorner: Bool = false, knownExternalMinimum: Bool = false, initialLeftWidthFraction: CGFloat? = nil, fixedStyle: String? = nil, excludedApp: Bool = false, toggleLayout: Bool = false) throws {
         guard AXIsProcessTrusted() else { throw XCTSkip("Accessibility required") }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -331,6 +335,50 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             duringPlacement?()
             wait(for: [done], timeout: 8)
             return matched
+        }
+        if toggleLayout {
+            settings.assistLayoutSwitchingEnabled = true
+            guard perform(windows[0], .leftHalf, assist: true, input: .menu) else { return }
+            XCTAssertEqual(controller.activeSession?.remainingZones, [.rightHalf])
+            controller.handleAssistOption([])
+            controller.handleAssistOption(.maskAlternate)
+            XCTAssertEqual(controller.activeSession?.remainingZones, [.topRight, .bottomRight])
+            let generation = controller.picker.presentationGeneration
+            controller.handleAssistOption(.maskAlternate)
+            controller.handleAssistOption([])
+            XCTAssertEqual(controller.picker.presentationGeneration, generation)
+            XCTAssertNil(controller.picker.cursor)
+            XCTAssertTrue(controller.picker.moveOrConfirm(.next))
+            XCTAssertEqual(controller.picker.cursor?.region, 0)
+            XCTAssertTrue(controller.picker.moveOrConfirm(.down))
+            XCTAssertEqual(controller.picker.cursor?.region, 1)
+            controller.handleAssistOption(.maskAlternate)
+            controller.handleAssistOption([])
+            XCTAssertEqual(controller.activeSession?.remainingZones, [.rightHalf])
+            XCTAssertEqual(controller.picker.cursor?.region, 0)
+
+            // Limit the confirmation path to the fixture's own windows. Lose
+            // ownership between Return and the asynchronous AX readiness callback.
+            let session = try XCTUnwrap(controller.activeSession)
+            controller.presentIncompleteAssist(session: session, on: screen, visibleWindows: windows)
+            XCTAssertNil(controller.picker.cursor)
+            let frames = windows.map { controller.windowService.windowServerFrame($0) }
+            XCTAssertTrue(controller.picker.moveOrConfirm(.next))
+            var checkedOwner = false
+            XCTAssertTrue(controller.picker.moveOrConfirm(.confirm, validateReturn: {
+                checkedOwner = true
+                return false
+            }))
+            let end = Date().addingTimeInterval(2)
+            while controller.picker.isVisible && Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.025))
+            }
+            XCTAssertTrue(checkedOwner)
+            XCTAssertFalse(controller.picker.isVisible)
+            XCTAssertNil(controller.picker.cursor)
+            XCTAssertNil(controller.activeSession)
+            XCTAssertEqual(windows.map { controller.windowService.windowServerFrame($0) }, frames)
+            return
         }
         if let externalCandidateOnOtherDisplay, !reassign {
             let otherScreens = NSScreen.screens.filter { controller.displayID(for: $0) != display }
@@ -587,8 +635,23 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             let installation = try XCTUnwrap(NSRunningApplication(processIdentifier: windows[0].pid)?.bundleURL)
             XCTAssertEqual(AppConstraintIdentityResolver().resolve(bundleURL: installation)?.identity, app.identity)
             try registry.registerApp(identity: app.identity, displayName: app.displayName)
+            let reverse = ShortcutBinding(keyCode: 48, modifiers: UInt32(NSEvent.ModifierFlags.shift.rawValue))
+            let pid = windows[0].pid
+            XCTAssertEqual(controller.availableBindings([.leftHalf: reverse], for: pid)[.leftHalf], reverse)
+            for route in SnapRestriction.allCases {
+                try registry.setDisabled(true, input: route, for: app.identity)
+            }
+            XCTAssertTrue(controller.availableBindings([.leftHalf: reverse], for: pid).isEmpty)
+            XCTAssertEqual(controller.availableBindings([.restoreLast: reverse], for: pid)[.restoreLast], reverse)
+            for input in [SnapInput.drag, .gesture, .shortcut] {
+                XCTAssertTrue(perform(windows[0], .maximize, success: false, input: input))
+            }
+            XCTAssertNotNil(controller.explicitGroupStore.group(id: group.id))
+            XCTAssertFalse(controller.isSnapExcluded(pid: windows[0].pid, input: .menu))
+            XCTAssertFalse(controller.isSnapExcluded(pid: windows[0].pid, input: .assist))
             try registry.setExcluded(true, for: app.identity)
             controller.appExclusionsDidChange()
+            XCTAssertTrue(controller.availableBindings([.restoreLast: reverse], for: pid).isEmpty)
             XCTAssertNil(controller.explicitGroupStore.group(id: group.id))
             XCTAssertTrue(controller.lockedPlacements.isEmpty)
             for input in [SnapInput.drag, .gesture, .shortcut, .menu, .assist] {
@@ -598,7 +661,12 @@ final class PlacementWindowIntegrationTests: XCTestCase {
             XCTAssertTrue(controller.windowService.windowOcclusionSnapshot().contains { $0.pid == windows[0].pid })
             try registry.setExcluded(false, for: app.identity)
             controller.appExclusionsDidChange()
-            XCTAssertTrue(perform(windows[0], .maximize))
+            XCTAssertTrue(perform(windows[0], .maximize, success: false, input: .gesture))
+            XCTAssertTrue(perform(windows[0], .maximize, input: .menu))
+            for route in SnapRestriction.allCases {
+                try registry.setDisabled(false, input: route, for: app.identity)
+            }
+            XCTAssertFalse(controller.hasRestrictions(for: .gesture))
             return
         }
         if let maximizeMemberInput {

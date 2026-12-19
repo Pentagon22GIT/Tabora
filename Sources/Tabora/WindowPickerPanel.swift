@@ -296,6 +296,126 @@ final class WindowPickerPanel: NSObject {
     private var onCancel: (() -> Void)?
     private var previewLoader: PreviewImageLoader?
     private var selectionPending = false
+    private let keyboard = PickerKeyMonitor()
+    private var keyboardPointer: CGPoint?
+    private weak var hoveredCard: WindowCardButton?
+    private var regions: [PickerZoneView] = []
+    private(set) var cursor: PickerGrid.Position?
+    private var selectedCard: WindowCardButton? {
+        guard let cursor, regions.indices.contains(cursor.region),
+              regions[cursor.region].cards.indices.contains(cursor.index) else { return nil }
+        return regions[cursor.region].cards[cursor.index]
+    }
+
+    func enableKeyboard(accepts: @escaping (Int, CGEventFlags, pid_t) -> PickerKey?) {
+        guard !regions.isEmpty else { return }
+        let generation = presentationGeneration
+        keyboard.begin(onInterruption: { [weak self] in
+            self?.keyboardInterrupted(generation: generation)
+        }) { [weak self] code, flags, pid in
+            guard let self, generation == self.presentationGeneration else { return false }
+            guard let key = accepts(code, flags, pid) else {
+                // Ordinary typing, app switching and foreign shortcuts belong to their original owner.
+                self.relinquishKeyboard()
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, generation == self.presentationGeneration, !self.selectionPending else { return }
+                    self.hide(notifyCancel: true)
+                }
+                return false
+            }
+            if key == .cancel || key == .confirm {
+                // Leave the event callback before starting an AX readiness check.
+                guard key == .cancel || self.selectedCard != nil else { return false }
+                if key == .confirm && (self.selectionPending || self.queuedConfirm) { return true }
+                self.queuedConfirm = key == .confirm
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, generation == self.presentationGeneration else { return }
+                    if key == .cancel { self.hide(notifyCancel: true) }
+                    else if self.queuedConfirm {
+                        self.queuedConfirm = false
+                        guard accepts(code, flags, pid) == .confirm else {
+                            self.hide(notifyCancel: true)
+                            return
+                        }
+                        self.moveOrConfirm(.confirm, validateReturn: { accepts(code, flags, pid) == .confirm })
+                    }
+                }
+                return true
+            }
+            if self.queuedConfirm || self.selectionPending { return self.cursor != nil }
+            return self.moveOrConfirm(key)
+        }
+    }
+
+    private var queuedConfirm = false
+    private var validatePendingReturn: (() -> Bool)?
+    var hasPendingReturn: Bool { validatePendingReturn != nil }
+    var pendingReturnIsValid: Bool {
+        guard let validatePendingReturn else { return true } // mouse or direct selection
+        return cursor != nil && validatePendingReturn()
+    }
+
+    func keyboardInterrupted(generation: UInt64) {
+        guard generation == presentationGeneration else { return }
+        // The tap is gone. Disarm Return immediately, keeping mouse input available.
+        queuedConfirm = false
+        clearCursor()
+    }
+
+    func relinquishKeyboard() {
+        queuedConfirm = false
+        keyboard.end()
+        clearCursor()
+    }
+
+    private func clearCursor() {
+        keyboardPointer = nil
+        selectedCard?.highlightSelection(false)
+        cursor = nil
+    }
+
+    @discardableResult
+    func moveOrConfirm(_ key: PickerKey, validateReturn: (() -> Bool)? = nil) -> Bool {
+        guard !selectionPending, !regions.isEmpty else { return false }
+        if key == .confirm {
+            guard let card = selectedCard else { return false }
+            validatePendingReturn = validateReturn
+            card.confirmSelection()
+            return true
+        }
+        let source = selectedCard?.managedWindow
+        guard let next = PickerGrid.move(key, from: cursor, in: regions.map(\.grid), matchingIndex: { r in
+            source.flatMap { regions[r].index(of: $0) }
+        }) else { return false }
+        if next != cursor { focus(next) }
+        return true
+    }
+
+    private func focus(_ position: PickerGrid.Position) {
+        selectedCard?.highlightSelection(false)
+        cursor = position
+        guard let card = selectedCard else { clearCursor(); return }
+        keyboardPointer = NSEvent.mouseLocation
+        hoveredCard?.clearHover()
+        hoveredCard = nil
+        card.highlightSelection(true)
+        card.scrollToVisible(card.bounds)
+    }
+
+    // Only a deliberate Option toggle can carry a selection across presentations.
+    // Never leave Return armed on a replacement window.
+    private func restoreFocus(of window: ManagedWindow, from zone: SnapZone) {
+        let source = PickerGrid.cells(zone)
+        let matches = regions.indices.compactMap { r -> PickerGrid.Position? in
+            guard let i = regions[r].index(of: window) else { return nil }
+            return .init(region: r, index: i)
+        }
+        if let next = matches.first(where: { regions[$0.region].zone == zone })
+            ?? matches.first(where: { !source.intersection(PickerGrid.cells(regions[$0.region].zone)).isEmpty })
+            ?? matches.first {
+            focus(next)
+        }
+    }
 
     private(set) var presentationGeneration: UInt64 = 0
     var isVisible: Bool { !panels.isEmpty }
@@ -319,7 +439,6 @@ final class WindowPickerPanel: NSObject {
               !zoneFrames.isEmpty else { return }
         self.onSelect = onSelect
         self.onCancel = onCancel
-        selectionPending = false
         let candidates = previewCandidates ?? windowsByZone.values.flatMap { $0 }
         let previewLoader = PreviewImageLoader(
             provider: previewProvider,
@@ -341,6 +460,7 @@ final class WindowPickerPanel: NSObject {
     /// recapture every candidate or briefly replace images with placeholders.
     @discardableResult
     func updateLayout(
+        preservingOptionSelection: Bool = false,
         windowsByZone: [SnapZone: [ManagedWindow]],
         zoneFrames: [SnapZone: CGRect],
         backdropFrames: [CGRect] = [],
@@ -353,17 +473,22 @@ final class WindowPickerPanel: NSObject {
               !zoneFrames.isEmpty else { return false }
         let candidates = previewCandidates ?? windowsByZone.values.flatMap { $0 }
         previewLoader.updateCandidates(Set(candidates.compactMap(\.previewSubject)))
+        let prior = preservingOptionSelection && !selectionPending && !queuedConfirm
+            ? selectedCard.map { ($0.managedWindow, $0.zone) } : nil
+        relinquishKeyboard()
+        regions.removeAll()
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
         self.onSelect = onSelect
         self.onCancel = onCancel
-        selectionPending = false
+        allowAnotherSelection()
         buildPanels(
             windowsByZone: windowsByZone,
             zoneFrames: zoneFrames,
             backdropFrames: backdropFrames,
             previewLoader: previewLoader
         )
+        if let (window, zone) = prior { restoreFocus(of: window, from: zone) }
         return !panels.isEmpty
     }
 
@@ -407,8 +532,23 @@ final class WindowPickerPanel: NSObject {
             )
             panel.contentView = content
             panel.orderFrontRegardless()
+            content.layoutSubtreeIfNeeded()
+            for card in content.cards {
+                card.permitsHover = { [weak self] card in
+                    guard let self, generation == self.presentationGeneration else { return false }
+                    // Scrolling content under a stationary pointer also generates mouseEntered.
+                    if let pointer = self.keyboardPointer {
+                        guard NSEvent.mouseLocation != pointer, !self.queuedConfirm, !self.selectionPending else { return false }
+                        self.clearCursor()
+                    }
+                    self.hoveredCard = card
+                    return true
+                }
+            }
+            regions.append(content)
             panels.append(panel)
         }
+        regions.sort { PickerGrid.precedes($0.zone, $1.zone) }
         if panels.isEmpty {
             hide(notifyCancel: true)
         }
@@ -423,10 +563,13 @@ final class WindowPickerPanel: NSObject {
     }
 
     func allowAnotherSelection() {
+        validatePendingReturn = nil
         selectionPending = false
     }
 
     func hide(notifyCancel: Bool = false) {
+        relinquishKeyboard()
+        regions.removeAll()
         presentationGeneration &+= 1
         panels.forEach { $0.orderOut(nil) }
         panels.removeAll()
@@ -435,7 +578,7 @@ final class WindowPickerPanel: NSObject {
         onCancel = nil
         previewLoader?.cancel()
         previewLoader = nil
-        selectionPending = false
+        allowAnotherSelection()
         if notifyCancel { cancel?() }
     }
 
@@ -508,6 +651,19 @@ private final class PickerZoneView: NSView {
     private let effectView = PickerMaterialView()
     private let scrollView = NSScrollView()
     private let canvas = CenteredCardCanvas()
+    var cards: [WindowCardButton] { canvas.cards }
+    let zone: SnapZone
+    var grid: PickerGrid {
+        PickerGrid(zone: zone, count: cards.count)
+    }
+
+    func index(of target: ManagedWindow) -> Int? {
+        cards.firstIndex {
+            let candidate = $0.managedWindow
+            return candidate.pid == target.pid && candidate.cgWindowID == target.cgWindowID
+                && CFEqual(candidate.element, target.element)
+        }
+    }
     private var scrollObserver: NSObjectProtocol?
     private var lastPreviewScrollOrigin = CGPoint.zero
 
@@ -518,6 +674,7 @@ private final class PickerZoneView: NSView {
         selection: @escaping (ManagedWindow, SnapZone) -> Void,
         onCancel: @escaping () -> Void
     ) {
+        self.zone = zone
         self.previewLoader = previewLoader
         self.onCancel = onCancel
         super.init(frame: .zero)
@@ -615,15 +772,50 @@ private final class PickerZoneView: NSView {
     }
 }
 
-private final class CenteredCardCanvas: NSView {
-    var viewportSize: CGSize = .zero
-    var onBackgroundClick: (() -> Void)?
-    private var cards: [WindowCardButton] = []
+/// Top-left coordinates shared by the actual panel and the miniature desktop.
+struct PickerCardLayout {
+    let columns: Int
+    let size: CGSize
+    private let origin: CGPoint
+    private let cardSize: CGSize
     private let horizontalPadding: CGFloat = 34
     private let verticalPadding: CGFloat = 34
     private let spacingX: CGFloat = 22
     private let spacingY: CGFloat = 26
 
+    init(viewportSize: CGSize, count: Int) {
+        let effectiveHorizontalPadding = min(horizontalPadding, max(viewportSize.width * 0.08, 8))
+        let effectiveVerticalPadding = min(verticalPadding, max(viewportSize.height * 0.08, 8))
+        let available = max(viewportSize.width - effectiveHorizontalPadding * 2, 1)
+        let preferredWidth = min(max(available * 0.34, 180), 340)
+        columns = max(1, Int((available + spacingX) / (preferredWidth + spacingX)))
+        let cardWidth = min(340, max(64, (available - CGFloat(max(columns - 1, 0)) * spacingX) / CGFloat(columns)))
+        let previewHeight = cardWidth < 160 ? min(cardWidth, 88) : cardWidth * 0.60
+        let cardHeight = min(max(64, viewportSize.height - 2*effectiveVerticalPadding), previewHeight + (cardWidth < 120 ? 0 : 34))
+        let rows = max(1, Int(ceil(Double(count) / Double(columns))))
+        let contentHeight = CGFloat(rows) * cardHeight + CGFloat(max(rows - 1, 0)) * spacingY
+        let canvasHeight = max(viewportSize.height, contentHeight + effectiveVerticalPadding * 2)
+        size = CGSize(width: viewportSize.width, height: canvasHeight)
+
+        let totalWidth = CGFloat(columns) * cardWidth + CGFloat(max(columns - 1, 0)) * spacingX
+        let startX = max((viewportSize.width - totalWidth) / 2, effectiveHorizontalPadding)
+        let startY = max((canvasHeight - contentHeight) / 2, effectiveVerticalPadding)
+
+        origin = CGPoint(x: startX, y: startY)
+        cardSize = CGSize(width: cardWidth, height: cardHeight)
+    }
+
+    func frame(at index: Int) -> CGRect {
+        CGRect(x: origin.x + CGFloat(index % columns) * (cardSize.width + spacingX),
+               y: origin.y + CGFloat(index / columns) * (cardSize.height + spacingY),
+               width: cardSize.width, height: cardSize.height)
+    }
+}
+
+private final class CenteredCardCanvas: NSView {
+    var viewportSize: CGSize = .zero
+    var onBackgroundClick: (() -> Void)?
+    private(set) var cards: [WindowCardButton] = []
     override var isFlipped: Bool { true }
 
     func addCard(_ card: WindowCardButton) {
@@ -651,29 +843,10 @@ private final class CenteredCardCanvas: NSView {
     func relayout() {
         guard viewportSize.width > 0 else { return }
 
-        let effectiveHorizontalPadding = min(horizontalPadding, max(viewportSize.width * 0.08, 8))
-        let effectiveVerticalPadding = min(verticalPadding, max(viewportSize.height * 0.08, 8))
-        let available = max(viewportSize.width - effectiveHorizontalPadding * 2, 1)
-        let preferredWidth = min(max(available * 0.34, 180), 340)
-        let columns = max(1, Int((available + spacingX) / (preferredWidth + spacingX)))
-        let cardWidth = min(340, max(64, (available - CGFloat(max(columns - 1, 0)) * spacingX) / CGFloat(columns)))
-        let previewHeight = cardWidth < 160 ? min(cardWidth, 88) : cardWidth * 0.60
-        let cardHeight = previewHeight + (cardWidth < 120 ? 0 : 34)
-        let rows = max(1, Int(ceil(Double(cards.count) / Double(columns))))
-        let contentHeight = CGFloat(rows) * cardHeight + CGFloat(max(rows - 1, 0)) * spacingY
-        let canvasHeight = max(viewportSize.height, contentHeight + effectiveVerticalPadding * 2)
-        frame.size = CGSize(width: viewportSize.width, height: canvasHeight)
-
-        let totalWidth = CGFloat(columns) * cardWidth + CGFloat(max(columns - 1, 0)) * spacingX
-        let startX = max((viewportSize.width - totalWidth) / 2, effectiveHorizontalPadding)
-        let startY = max((canvasHeight - contentHeight) / 2, effectiveVerticalPadding)
-
+        let layout = PickerCardLayout(viewportSize: viewportSize, count: cards.count)
+        frame.size = layout.size
         for (index, card) in cards.enumerated() {
-            let row = index / columns
-            let column = index % columns
-            let x = startX + CGFloat(column) * (cardWidth + spacingX)
-            let y = startY + CGFloat(row) * (cardHeight + spacingY)
-            card.frame = CGRect(x: x, y: y, width: cardWidth, height: cardHeight)
+            card.frame = layout.frame(at: index)
         }
     }
 
@@ -685,8 +858,8 @@ private final class CenteredCardCanvas: NSView {
 }
 
 private final class WindowCardButton: NSButton {
-    private let managedWindow: ManagedWindow
-    private let zone: SnapZone
+    let managedWindow: ManagedWindow
+    let zone: SnapZone
     private let actionHandler: (ManagedWindow, SnapZone) -> Void
     private let previewView = NSImageView()
     private let placeholderIconView = NSImageView()
@@ -726,7 +899,7 @@ private final class WindowCardButton: NSButton {
             width: iconSide,
             height: iconSide
         )
-        titleField.frame = CGRect(x: 2, y: 0, width: max(bounds.width - 4, 0), height: titleHeight)
+        titleField.frame = CGRect(x: 9, y: 6, width: max(bounds.width - 18, 0), height: titleHeight)
     }
 
     override func updateTrackingAreas() {
@@ -771,6 +944,8 @@ private final class WindowCardButton: NSButton {
     }
 
     private func updateThumbnailColors() {
+        layer?.borderColor = layerColor(.controlAccentColor)
+        layer?.cornerRadius = 8
         previewView.layer?.borderColor = layerColor(.controlAccentColor)
         previewView.layer?.backgroundColor = layerColor(InterfacePalette.thumbnailFill)
     }
@@ -791,13 +966,27 @@ private final class WindowCardButton: NSButton {
         }
     }
 
+    var permitsHover: ((WindowCardButton) -> Bool)?
+
+    func clearHover() {
+        previewView.layer?.borderWidth = 0
+    }
+
     override func mouseEntered(with event: NSEvent) {
+        guard permitsHover?(self) != false else { return }
         previewView.layer?.borderWidth = 3
     }
 
     override func mouseExited(with event: NSEvent) {
-        previewView.layer?.borderWidth = 0
+        clearHover()
     }
+
+    func highlightSelection(_ selected: Bool) {
+        layer?.borderWidth = selected ? 3 : 0
+        if selected { previewView.layer?.borderWidth = 0 }
+    }
+
+    func confirmSelection() { selectWindow() }
 
     @objc private func selectWindow() {
         actionHandler(managedWindow, zone)

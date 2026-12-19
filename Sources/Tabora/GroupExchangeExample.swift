@@ -15,14 +15,14 @@ struct GroupExchangeExample {
         let layouts = [[left,tr,br], [left,br,tr], [tr,br,left], [tl,bl,right]]
         let stage = index
         let amount = SwipeDiagram.position(progress)
-        let colors: [Color] = [.blue,.teal,.orange]
+        let colors = PreviewWindow.colors
         for i in colors.indices {
             let a = layouts[stage][i], b = layouts[stage+1][i]
             let frame = CGRect(x:a.minX+(b.minX-a.minX)*amount, y:a.minY+(b.minY-a.minY)*amount,
                                width:a.width+(b.width-a.width)*amount, height:a.height+(b.height-a.height)*amount)
             PreviewWindow.draw(ctx, frame, tint: colors[i])
             if i == 2 {
-                ctx.stroke(Path(roundedRect:frame.insetBy(dx:1,dy:1),cornerRadius:4),with:.color(.orange),lineWidth:1.5)
+                ctx.stroke(Path(roundedRect:frame.insetBy(dx:1,dy:1),cornerRadius:4),with:.color(PreviewWindow.orange),lineWidth:1.5)
             }
         }
     }

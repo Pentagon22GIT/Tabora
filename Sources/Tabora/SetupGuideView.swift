@@ -48,6 +48,9 @@ struct SetupGuideView: View {
                     Button(t("setup.back")) { guide.go(previous) }
                 }
                 Spacer()
+                if guide.firstRun && guide.stage == .finish {
+                    Button(t("operations.learn")) { guide.showOperations() }
+                }
                 navigation.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }.controlSize(.large).padding(.horizontal, 22).padding(.vertical, 15)
         }

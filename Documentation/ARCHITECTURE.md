@@ -8,11 +8,11 @@
 - `AppSettings.swift` は現在のアプリの `UserDefaults.standard` domainへユーザー設定を保存し、`ServiceManagement` を使ってログイン項目登録を管理します。
 - `Localization.swift` は対応言語、初回言語決定、保存、resource bundle解決、日本語fallbackを一つの境界へ集約します。初回だけシステムの最優先言語を参照し、以後は保存した`appLanguage`を使用します。不正値とresource欠落は日本語へfail closedします。
 - `ConstraintStore.swift` はアプリ別App Constraint recordをschema version付きJSONとしてApplication SupportのBundle ID別directoryへatomic writeします。Official / Community間でrecordを暗黙共有せず、record単位でvalidationして1 recordの破損を他recordの消失へ波及させません。
-- `SettingsWindowController.swift` はサイドバーで一般、共有リサイズ、ウィンドウ配置、デフォルト分割率、アプリ管理、ジェスチャー、ドラッグ判定、コマンド設定、試験的機能を切り替え、「アプリ管理」でアプリの登録、スナップ除外、項目別の制約値と要確認の表示、明示計測、制約値の削除、登録の複数削除をローカルstoreへ反映します。手動の数値編集経路は持ちません。一般設定の言語選択では適用ボタンだけを選択先言語で即時表示し、明示計測中は再起動を拒否します。
+- `SettingsWindowController.swift` はサイドバーで一般、共有リサイズ、ウィンドウ配置、デフォルト分割率、アプリ管理、ジェスチャー、ドラッグ判定、コマンド設定、ガイド、試験的機能を切り替え、「アプリ管理」でアプリの登録、スナップ除外、項目別の制約値と要確認の表示、明示計測、制約値の削除、登録の複数削除をローカルstoreへ反映します。手動の数値編集経路は持ちません。一般設定の言語選択では適用ボタンだけを選択先言語で即時表示し、明示計測中は再起動を拒否します。
 - 言語適用は現在process内でUI objectを部分的に差し替えません。`AppMain.swift`が同じ`.app` bundleだけを対象にrelaunch helperを起動できた場合に限り選択を保存し、現在processを終了します。helperは親processの終了を有限時間確認してから`/usr/bin/open -g`を実行します。起動失敗時は保存も終了も行いません。この再起動境界はSnap / Group / Resize / Recovery / Mission Control stateへ新しいmutation経路を追加しません。
-- 2 / 3 / 4分割Assist切り替えは「ウィンドウ配置」の「オプションで分割数を変更」です。初回セットアップでは有効にします。保存済みの設定を優先し、既にセットアップ済みで値がない場合は無効として初期化します。保存キーは `experimentalAssistLayoutSwitchingEnabled` です。隣接Quarterが2枚配置されたsession、または単一Halfから反対側を異なる2windowへ分割可能なsessionだけ、Picker表示中にcombined-sessionのOption状態を約60 Hzで確認します。通常コマンド用Carbon HotKeyやkeyboard event経路には登録せず、Option eventも消費しません。session終了、cancel、drag、shared resize、Space/display遷移、設定OFFではtimerを即時解除します。
+- 2 / 3 / 4分割Assist切り替えは「ウィンドウ配置」の「オプションで分割数を変更」です。初回セットアップでは有効にします。保存済みの設定を優先し、既にセットアップ済みで値がない場合は無効として初期化します。保存キーは `experimentalAssistLayoutSwitchingEnabled` です。両方の配置が成立する候補表示中に限り、NSEventの `.flagsChanged` を監視します。`AssistOptionToggle` は監視開始時の物理状態を記録し、左右どちらかのOptionを新しく単独で押したときだけ反応します。イベントは消費しません。終了・中断、ドラッグ、共有リサイズ、Space・画面の遷移、設定OFFで解除します。
 
-設定の表示中も他アプリへの配置入力を受け付けます。設定ウィンドウ内の入力は設定UIが処理し、キー割り当て中は配置ショートカットの登録を一時解除します。入力待ちを終えるか設定がキーボードフォーカスを失うと、現在の割り当てを再登録します。モーダル確認、制約計測、復元中は操作の競合を抑制します。操作例の描画は、アプリがアクティブで設定がキーウィンドウになり、画面に表示されている間だけ行います。フォーカスを失うと描画ビューを取り外し、選択中の項目は保持します。
+設定の表示中も他アプリへの配置入力を受け付けます。設定ウィンドウ内の入力は設定UIが処理し、キー割り当て中は配置ショートカットの登録を一時解除します。入力待ちを終えるか設定がキーボードフォーカスを失うと、現在の割り当てを再登録します。モーダル確認、制約計測、復元中は操作の競合を抑制します。操作例の描画は、アプリがアクティブで設定がキーウィンドウになり、画面に表示されている間だけ行います。フォーカスを失うと定期更新を止め、選択中の項目と静止フレームを保持します。
 
 配置候補の列挙ではTabora自身のウィンドウを除外します。一方、Window Serverの前後順で分割線の遮蔽を判定するときは、設定とセットアップのウィンドウも対象に含めます。これにより、手前の設定が分割線を覆い、背後に回ると通常の境界操作に戻ります。
 
@@ -54,7 +54,7 @@
 - login session非アクティブ中はpreview captureとforeground selection観測を停止します。Recovery coreのevent monitor rearmは維持し、復帰後はgenerationを更新して古い派生結果を拒否します。
 - Assist pickerのpreview loaderは32 MiBの画像budgetをユニーク候補数で分割し、枚数を理由に候補を打ち切りません。hide時はqueued workとcallback ownershipを破棄します。Window Serverが有限retry後も取得元画像を返さない場合のみ、既存のicon/placeholder表示へfallbackします。
 - Assistの候補除外はplacement開始時snapshotを永続的な権威にせず、replacement commit後のcurrent lock / explicit-group stateで再評価します。
-- Assist variantは、隣接Quarterが2枚確定した時にOption中だけ残り2面を通常Halfへ統合します。逆に、単一Halfだけが確定した時、反対側の2 Quarterへ異なる2windowを割り当て可能ならOption中だけ分割表示します。どちらもPanel geometryだけをanimationなしで差し替え、同じpreview loader/cacheを保持します。分割側を1枚選ぶと既存3分割sessionへ合流し、残り1枠に候補がなければ通常Assistと同じ終了経路を通ります。window mutation、App Constraint、group reconcile、shared resizeに専用経路は追加しません。
+- `AssistCompletionLayoutPolicy.alternateLayout` は確定済みの隣接Quarterが2枚なら4分割と3分割、単一Halfなら2分割と3分割を切り替えます。候補の有無と異なるウィンドウの割り当てを再確認し、結果を `LayoutSession.layoutZones` に保持します。Optionを離しても候補の世代やキーボード選択は変わりません。どちらもPanel geometryだけをanimationなしで差し替え、同じpreview loader/cacheを保持します。分割側を1枚選ぶと既存3分割sessionへ合流し、残り1枠に候補がなければ通常Assistと同じ終了経路を通ります。window mutation、App Constraint、group reconcile、shared resizeに専用経路は追加しません。
 - 最大化は対象ウィンドウ単体のフレーム変更として確定し、移動時の復元用に元のフレームを保持します。Assistは通常の候補として扱います。グループメンバーを最大化するときは、配置開始時の所属と確定時の所属を照合してから元のグループを解散します。
 - Mission Control previewはmember size-keyまたはdisplay変更を、最後の変化から0.15秒後の一回再観測へdebounceします。同じ最新geometryを2回観測するまで取得せず、物理windowごとに確認候補と待機要求を各1件へ合流します。resize後のfresh captureを待つ間は継承した旧画像を全面投影し、Assist／Snap中はgeometry取得を開始しません。Preview OFFはpresentation updateと独立してcapture generation、待機Operation、request、確認候補、staging、cacheを失効します。
 
@@ -72,7 +72,9 @@
 ## App Constraint
 
 - 「アプリを追加…」は計測を行わず、既存の登録と寸法を保持します。「アプリを選んでサイズ制約を取得…」は、計測結果に確定値があるときに登録と寸法を保存します。登録の有無と配置に使える確定値の有無は別々に判定します。
-- スナップ除外は `snapExcluded == true` で判定します。旧 `recordingPermission` は通常保存で保持し、学習・配置・除外の判定には使用しません。クリーニングは残っている廃止済みキーを値にかかわらず取り除き、登録と現行の設定を保持します。
+- 全経路の除外は `snapExcluded == true` で判定します。`AppDisclosure` の開閉は画面内の状態です。親がオフの間も入力別のチェックと計測値は保持します。
+- `AppConstraintRecord.disabledInputs` は `SnapRestriction` の集合です。旧データで未指定の場合は個別制限なしとします。ジェスチャーではスクロール取得前、画面端では予告とドロップ時、コマンドでは配置用ホットキーの登録と実行時に判定し、共通の配置処理でも再確認します。入力別の変更だけでグループを解散しません。メニューと配置候補は全体の除外だけを参照します。
+- 旧 `recordingPermission` は通常保存で保持し、学習・配置・除外の判定には使用しません。クリーニングは残っている廃止済みキーを値にかかわらず取り除き、登録と現行の設定を保持します。
 - 自動検出で得た最初の確実な境界は候補として保持します。同じ境界に対する次の確実な観測が誤差範囲内で一致し、既存範囲と整合した場合に確定します。保存値との食い違いは値を保持して該当項目を要確認とします。
 - スナップ除外はドラッグ開始、ジェスチャの入力取得、コマンド、配置アシストと最終配置で判定します。重なり判定では除外アプリのウィンドウも観測します。
 
@@ -122,6 +124,13 @@
 
 ## AssistとPreview
 
+- `PickerKeyboard.swift` は通常起動後の候補表示中だけ新しいキー操作を受け付けます。パネルは非アクティブのまま、前面のプロセスとウィンドウ、選択セッション、修飾キーを照合します。TabとShift＋Tabで開始し、選択中だけ矢印とReturnを使います。通常入力は元のアプリへ通し、候補を閉じます。Option単独のレイアウト切り替えには別の修飾キー監視を使います。
+- `SnapController.availableBindings` でアプリ別の制限を適用し、コマンド登録、メニュー表示、Shift＋Tabの競合判定に使います。配置だけを制限した場合、復元などの割り当ては残ります。
+- 受理済みのキーは、途中で操作を継続できなくなってもリピートだけを元のアプリへ渡しません。候補を閉じた後は受理済みのキーの解放を待ち、最後のリピートから1秒で監視を終了します。監視が無効になったら、その表示世代の選択枠とReturnによる確定を無効にします。
+- `PickerGrid` は `SnapZone` の論理配置を2×2の座標に変換します。上辺が高い順、同じ高さなら左から順に、選べる候補がある枠だけを並べます。分割比率、画面原点、辞書の列挙順、ポインタ位置は初期選択に影響しません。最初のTabとShift＋Tabはどちらも最優先枠から始まり、先頭か末尾かだけが異なります。
+- Tabは枠内で循環します。矢印は常に別の枠への移動専用で、候補カードの列数は参照しません。指定方向に辺を共有する枠を優先し、なければその方向の対角、同順位なら初期順を使います。移動先がなければ現在位置を保ちます。相対的ジェスチャの有効設定には依存しません。
+- `WindowPickerPanel` は選択を移動したときにカードを可視範囲に入れます。手動スクロールでは選択を保持し、Returnでの確定に再表示を要求しません。別の枠ではPID、AX要素、ウィンドウIDが一致する候補を探し、なければ先頭を選びます。Optionによる再構築だけは、同じ候補を同じ枠、元の枠と重なる枠、残りの枠の順で探します。見つからなければ未選択に戻します。通常の更新、配置完了、キャンセルでは選択を破棄します。
+- 表示世代をまたぐ確定やキーの長押しは引き継ぎません。Returnはクリックと同じ配置処理に渡す前とAX準備完了時に入力元の前面ウィンドウと選択状態を再確認します。対象変更時は配置を中止します。
 - 配置候補とMission Controlの通常画像にはそれぞれ専用枠と追加の共有枠、Mission Control内での再取得には専用枠があります。画像処理の呼び出し元は枠取得後最大3秒で戻ります。物理取得が終了するまでその枠を保持し、遅延結果は失効させます。OS権限照会も同時に1件に限り、期限切れは既存の監視で検出して表示をアイコンへ戻します。
 - `WindowPickerPanel.swift` はcandidate windowを表示します。
 - 画像取得はScreenCaptureKitに集約します。取得対象は事前許可されたPID・Window ID・layer 0を持つウィンドウです。メタデータはCore Graphicsでも照合し、共有可能なウィンドウを取得した後に所有者を再確認します。フィルターは単一ウィンドウ用の [SCContentFilter](https://developer.apple.com/documentation/screencapturekit/sccontentfilter/init(desktopindependentwindow:)) です。
@@ -156,6 +165,24 @@ Taboraは独立した低頻度Recovery watchdogを維持します。Recoveryはl
 
 
 ## 設定画面と初回ガイドの操作例
+
+`OperationsGuide.swift` の `GuideTopic` が見出し、説明、関連設定を定義します。`SettingsDestination` はページ、コマンド、設定項目、ガイドの項目を区別します。移動時に古いスクロール予約と強調枠を無効にし、レイアウト後に対象を表示します。`GuideSection` 順に共通の `SettingsRow` を並べます。行へのポインタ移動と見出しのクリックで上部の `OperationPreview` が切り替わります。設定へのリンクはクリック元の行を戻り先にします。
+
+ガイドの実演は通常の設定と同じスクロール領域外のホストで1件だけ再生します。実演と説明の間に固定した `NSSegmentedControl` には `GuideSection.allCases` の4分類を並べ、選んだ分類の一覧だけを表示します。候補のクリック、キーボード選択、枠内の循環、枠の移動、分割数の切り替えは「候補を選ぶ」にまとめます。分類変更時は先頭の実演から始めます。`SettingsDestination.topic` から開く場合は、該当する分類と実演の両方を選択します。`GuideSectionStack` は分類の外周だけを丸め、各行は通常設定と同じ区切り線を使います。
+
+初回の `SetupDemo` と設定の「基本操作」は、メニューと画面端への配置に同じ `GuideDrawing` を使います。`GuideMenu.swift` はメニューバーと半透明のメニューを記号と線で描き、実際の項目名や候補を読み込みません。ドラッグの終了時には配置予告から配置結果へ移り、クリックの波紋を描きません。`GuideCards.afterPlacement` は `AssistLayoutPolicy` と `SplitLayoutGeometry` を使い、隣接する空き枠には候補、対角には背景だけを描きます。最大化では候補を出しません。
+
+実メニューとサブメニューでは項目名とショートカットを表示します。ガイドはメニューバーのTaboraアイコンを実メニューと共有し、各項目をウィンドウの本文と同じ太さ・間隔のグレーの横線1本で表します。選択中は青い背景に白い線を描きます。`PreviewWindow` は短辺に比例する半径と内側の枠線を使い、1倍表示で線が画素の境界をまたぐのを抑えます。
+
+アプリ管理では `SettingsRow.textInset` を見出し、アプリ名、展開後のスイッチとサイズ制約の左端に使います。`AppDisclosure` の開閉矢印はその余白の中央から2pt右に置き、行と一緒に操作できます。
+
+右クリックでの一時停止はウィンドウの表示状態と別に管理します。複数の空き枠でのTab、Shift＋Tab、矢印の移動は `PickerGrid.move` を使います。`GuideDrawing` とキー表示は6秒の同じ時刻と押下表を参照します。`GuideCards` は実パネルと共通の `PickerCardLayout` を縮小して描画します。実演のウィンドウと候補には、共有リサイズやグループの入れ替えと同じ `PreviewWindow` のブルー、ティール、オレンジを使います。
+
+画面端・四隅・最大化・タブの切り離し・置き換え・再分割の実演は、`DragDetectionExample.drawTarget` で配置予告を窓の上に描きます。224 × 140 ptの実演では、配置先を2 pt内側に取り、角半径4 pt、塗り28%、枠線96%・1.7 ptで表示します。画面端の検出範囲を示す帯は検出設定だけに表示します。実画面の `OverlayPanel` とは `InterfacePalette.placementGuide` の基準色を共有し、不透明度と線幅は表示の大きさに合わせて分けます。
+
+共有リサイズの境界線、つまみ、クリックの表示は `ResizeExample` に集約しています。ガイドでは標準の表示形式を使い、共有リサイズ設定では選択中の表示形式を反映します。
+
+初回完了時の「操作について詳しく見る」は通常の起動処理の後で一度だけガイドを開きます。通常の完了や途中の中断、一般設定からの権限案内とは別に判定し、起動先を永続化しません。
 
 `OperationPreview` と初回ガイドの操作例は [DemoTimeline.swift](../Sources/Tabora/DemoTimeline.swift) の `DemoClock` と `DemoTimeline` を共有します。アプリがアクティブで、対象ウィンドウがキーウィンドウかつ画面上に見えている間だけ再生します。最小化、非表示、フォーカス喪失時は経過時間を保存し、SwiftUIの `TimelineView` を外します。再レイアウトや配色変更時は静止した状態を描き直せます。視差効果を減らす設定では定期更新を開始しません。
 

@@ -157,6 +157,7 @@ final class AppConstraintRegistry {
     private let store: ConstraintStore
     private var recordsByKey: [String: AppConstraintRecord]
     private(set) var excludedIdentities = Set<AppConstraintIdentity>()
+    private(set) var restrictedInputs = Set<SnapRestriction>()
     private(set) var generation: UInt64 = 0
 
     init(store: ConstraintStore) {
@@ -246,6 +247,17 @@ final class AppConstraintRegistry {
         try saveManagementChanges(next)
     }
 
+    func setDisabled(_ disabled: Bool, input: SnapRestriction, for identity: AppConstraintIdentity) throws {
+        guard var record = record(for: identity), record.snapExcluded != true else { return }
+        var routes = record.disabledInputs ?? []
+        if disabled { routes.insert(input) } else { routes.remove(input) }
+        record.disabledInputs = routes.isEmpty ? nil : routes
+        record.updatedAt = Date()
+        var next = recordsByKey
+        next[identity.storageKey] = record
+        try saveManagementChanges(next)
+    }
+
     func clearSizes(for identity: AppConstraintIdentity) throws {
         guard var record = record(for: identity) else { return }
         record.bounds.removeAll()
@@ -271,6 +283,7 @@ final class AppConstraintRegistry {
     }
 
     private func refreshExcludedIdentities() {
+        restrictedInputs = Set(recordsByKey.values.flatMap { $0.disabledInputs ?? [] })
         excludedIdentities = Set(recordsByKey.values.compactMap { $0.snapExcluded == true ? $0.identity : nil })
     }
 

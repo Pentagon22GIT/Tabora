@@ -606,6 +606,9 @@ final class SnapController {
     let appConstraintIdentityResolver = AppConstraintIdentityResolver()
     let overlay = OverlayPanel()
     let picker = WindowPickerPanel()
+    var pickerKeyboardEnabled = false
+    private var pickerKeyboardOwner: WindowServerSelectionSnapshot?
+
     let virtualResizeOverlay = VirtualResizeOverlay()
     let resizeHandleOverlay = ResizeHandleOverlay()
     let missionControlGroupProxyController = MissionControlGroupProxyController()
@@ -651,8 +654,9 @@ final class SnapController {
         observationPort: windowSpaceBackend,
         transportPort: windowSpaceBackend
     )
-    private var assistLayoutModifierMonitorTimer: Timer?
-    private var observedAssistLayoutModifierIsPressed: Bool?
+    private var assistOffersAlternate = false
+    private var assistOptionMonitor: Any?
+    private var assistOptionToggle = AssistOptionToggle(flags: [])
     let activeWindowObserver = ActiveWindowObserver()
     lazy var liveResizeScheduler = LiveResizeScheduler(windowService: windowService)
     let settings: AppSettings
@@ -1498,16 +1502,25 @@ final class SnapController {
 
     var hasAppExclusions: Bool { !appConstraintRegistry.excludedIdentities.isEmpty }
 
-    func isSnapExcluded(pid: pid_t) -> Bool {
-        let excluded = appConstraintRegistry.excludedIdentities
-        guard !excluded.isEmpty, pid > 0 else { return false }
+    func hasRestrictions(for input: SnapInput) -> Bool {
+        hasAppExclusions || SnapRestriction(input).map(appConstraintRegistry.restrictedInputs.contains) == true
+    }
+
+    func isSnapExcluded(pid: pid_t, input: SnapInput = .assist) -> Bool {
+        guard hasRestrictions(for: input), pid > 0 else { return false }
         if let cached = exclusionCache[pid], !cached.app.isTerminated {
-            return excluded.contains(cached.identity)
+            return appConstraintRegistry.record(for: cached.identity)?.excludes(input) == true
         }
         guard let app = NSRunningApplication(processIdentifier: pid),
               let identity = appConstraintIdentityResolver.resolve(app)?.identity else { return false }
         exclusionCache[pid] = (app, identity)
-        return excluded.contains(identity)
+        return appConstraintRegistry.record(for: identity)?.excludes(input) == true
+    }
+
+    // Registration, menu hints and Assist must agree on which commands own a key.
+    func availableBindings(_ bindings: [ShortcutAction: ShortcutBinding], for pid: pid_t) -> [ShortcutAction: ShortcutBinding] {
+        if isSnapExcluded(pid: pid) { return [:] }
+        return isSnapExcluded(pid: pid, input: .shortcut) ? bindings.filter { $0.key.zone == nil } : bindings
     }
 
     var canEditAppManagement: Bool {
@@ -1559,7 +1572,7 @@ final class SnapController {
                   messagingTimeout: AXMessagingTimeoutPolicy.interactiveOperation
               ) else { return }
         let window = windowService.resolvingWindowServerIdentity(focusedWindow)
-        guard !isSnapExcluded(pid: window.pid), let selectedWindowID = window.cgWindowID,
+        guard !isSnapExcluded(pid: window.pid, input: input), let selectedWindowID = window.cgWindowID,
               let selection = windowService.windowServerSelectionSnapshot(),
               expected == nil || expected == selection,
               selection.pid == window.pid,
@@ -1769,6 +1782,7 @@ final class SnapController {
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
+            self.picker.relinquishKeyboard()
             self.isUserSessionActive = false
             self.groupSpaceMigrationLine.cancelForEnvironmentInvalidation()
             self.updateGroupPreviewSuspension()
@@ -1845,6 +1859,10 @@ final class SnapController {
             self.groupSpaceMigrationReservationShadowObserver
                 .suppressPresentationImmediately()
             self.handleResizeHandlePresentationSignal(.applicationActivated)
+            if let owner = self.pickerKeyboardOwner, application?.processIdentifier != owner.pid,
+               self.picker.isVisible, !self.isAssistPlacementPending || self.picker.hasPendingReturn {
+                self.picker.hide(notifyCancel: true)
+            }
             self.onActiveApplicationChange?()
             self.activeWindowObserver.observe(application)
             // Keep controls suspended until the settled selection has been
@@ -3424,7 +3442,9 @@ final class SnapController {
         picker.hide()
         guard dragWindow != nil, isWindowMoveConfirmed else { return }
 
-        guard let target = snapTarget(at: point, shouldUpdateDisplayTransition: true),
+        // Keep drag ownership, detachment and native resize detection intact.
+        guard let dragged = dragWindow, !isSnapExcluded(pid: dragged.pid, input: .drag),
+              let target = snapTarget(at: point, shouldUpdateDisplayTransition: true),
               let screen = screen(withDisplayID: target.displayID) else {
             resetSideDwellState()
             if activeTarget != nil {
@@ -3493,7 +3513,7 @@ final class SnapController {
         }
         guard let window = dragWindow else { return }
 
-        let target = snapTargetForDrop(at: point)
+        let target = isSnapExcluded(pid: window.pid, input: .drag) ? nil : snapTargetForDrop(at: point)
 
         guard let target,
               let screen = screen(withDisplayID: target.displayID) else {
@@ -3768,7 +3788,7 @@ final class SnapController {
             completion?(false)
             return
         }
-        guard !isSnapExcluded(pid: window.pid) else { completion?(false); return }
+        guard !isSnapExcluded(pid: window.pid, input: input) else { completion?(false); return }
         if input != .gesture && input != .assist { gestureOptionPress = nil }
         var zone = direction
         var lockedExchange = false
@@ -5082,7 +5102,8 @@ final class SnapController {
 
     private func presentAssist(
         session providedSession: LayoutSession,
-        on screen: NSScreen
+        on screen: NSScreen,
+        optionToggle: Bool = false
     ) {
         guard !providedSession.remainingZones.isEmpty else {
             activeSession = nil
@@ -5092,7 +5113,9 @@ final class SnapController {
             return
         }
 
-        presentIncompleteAssist(session: providedSession, on: screen, visibleWindows: managedVisibleWindows())
+        presentIncompleteAssist(session: providedSession, on: screen,
+                                scene: makeSnapObservationScene(visibleWindows: managedVisibleWindows()),
+                                optionToggle: optionToggle)
     }
 
     func presentIncompleteAssist(session providedSession: LayoutSession, on screen: NSScreen,
@@ -5102,7 +5125,7 @@ final class SnapController {
     }
 
     private func presentIncompleteAssist(session providedSession: LayoutSession, on screen: NSScreen,
-                                         scene: SnapObservationScene) {
+                                         scene: SnapObservationScene, optionToggle: Bool = false) {
         let assistVisibleWindows = scene.visibleWindows
         // This presentation supersedes any readiness check owned by the old cards.
         isAssistPlacementPending = false
@@ -5131,6 +5154,7 @@ final class SnapController {
         }
         let assistMemberScope = assistMemberScope(session)
         let candidatesByZone: [SnapZone: [ManagedWindow]]
+        var offersAlternate = false
         let occupiedZones = Set(session.occupiedZones.keys)
         func candidatesForZones(_ zones: [SnapZone]) -> [SnapZone: [ManagedWindow]] {
             var result: [SnapZone: [ManagedWindow]] = [:]
@@ -5177,8 +5201,7 @@ final class SnapController {
             guard let completionLayout = AssistCompletionLayoutPolicy
                 .completionLayout(
                     occupiedZones: occupiedZones,
-                    modifierIsPressed:
-                        currentAssistLayoutModifierIsPressed,
+                    prefersThree: session.layoutZones.count == 3,
                     maximumDistinctFourWindowAssignments:
                         fourWindowAssignmentCount,
                     mergedHalfCandidateCount: mergedHalfCandidateCount
@@ -5189,6 +5212,7 @@ final class SnapController {
                 picker.hide()
                 return
             }
+            offersAlternate = mergedHalfCandidateCount > 0 && fourWindowAssignmentCount >= 2
             session.layoutZones = completionLayout
             remaining = session.remainingZones
             candidatesByZone = Set(completionLayout)
@@ -5247,8 +5271,7 @@ final class SnapController {
             guard let completionLayout = AssistCompletionLayoutPolicy
                 .completionLayoutStartingFromHalf(
                     occupiedZones: occupiedZones,
-                    modifierIsPressed:
-                        currentAssistLayoutModifierIsPressed,
+                    prefersThree: session.layoutZones.count == 3,
                     oppositeHalfCandidateCount: oppositeHalfCandidateCount,
                     maximumDistinctSplitAssignments: splitAssignmentCount
                 ) else {
@@ -5258,6 +5281,7 @@ final class SnapController {
                 picker.hide()
                 return
             }
+            offersAlternate = oppositeHalfCandidateCount > 0 && splitAssignmentCount >= 2
             session.layoutZones = completionLayout
             remaining = session.remainingZones
             candidatesByZone = Set(completionLayout) == Set(twoWindowLayout)
@@ -5279,6 +5303,7 @@ final class SnapController {
         }
 
         activeSession = session
+        assistOffersAlternate = offersAlternate
         startEscapeMonitoring()
         // All cards in a vacant slot share its structural bounds. Apply the
         // selected candidate's limits to the whole layout when placing it.
@@ -5349,6 +5374,12 @@ final class SnapController {
                       self.picker.presentationGeneration == presentation,
                       self.interactionGeneration == selectionGeneration else { return }
 
+                // AX readiness can complete after the user switches front windows.
+                // Keyboard confirmation still belongs to the original input owner.
+                guard self.picker.pendingReturnIsValid else {
+                    self.picker.hide(notifyCancel: true)
+                    return
+                }
                 switch readiness {
                 case .ready(let readyWindow):
                     guard readyWindow.stableIdentity == selected.stableIdentity else {
@@ -5441,6 +5472,7 @@ final class SnapController {
         }
 
         let updatedExistingPicker = picker.isVisible && picker.updateLayout(
+            preservingOptionSelection: optionToggle,
             windowsByZone: candidatesByZone,
             zoneFrames: zoneFrames,
             backdropFrames: backdropFrames,
@@ -5475,94 +5507,84 @@ final class SnapController {
                 onSelect: select
             )
         }
+        configurePickerKeyboard(optionToggle: optionToggle)
         updateAssistLayoutModifierMonitoringState()
+    }
+
+    private func configurePickerKeyboard(optionToggle: Bool) {
+        let previousOwner = pickerKeyboardOwner
+        pickerKeyboardOwner = nil
+        guard pickerKeyboardEnabled else { return }
+        guard picker.isVisible, isEnabled, isUserSessionActive,
+              let owner = windowService.windowServerSelectionSnapshot() else {
+            picker.relinquishKeyboard()
+            return
+        }
+        if optionToggle && previousOwner != owner {
+            picker.hide(notifyCancel: true)
+            return
+        }
+        pickerKeyboardOwner = owner
+        let bindings = availableBindings(settings.enabledShortcuts, for: owner.pid).values
+        let shiftTabBound = bindings.contains {
+            $0.keyCode == 48 && $0.modifiers == UInt32(NSEvent.ModifierFlags.shift.rawValue)
+        }
+        picker.enableKeyboard { [weak self] code, flags, pid in
+            guard let self, self.isEnabled, self.isControllerRunning, self.isUserSessionActive,
+                  self.activeSession != nil, !self.isApplicationInteractionSuppressed,
+                  !self.missionControlSelectionTransactionIsActive, !self.isPreservingGroupPresentationForWindowServerTransform,
+                  !NSApp.isActive, pid <= 0 || pid == owner.pid,
+                  let key = PickerKey.resolve(code: code, flags: flags, selecting: self.picker.cursor != nil,
+                      conflicts: shiftTabBound && code == 48 && flags.contains(.maskShift)),
+                  self.windowService.windowServerSelectionSnapshot() == owner else { return nil }
+            return key
+        }
     }
 
     private var gestureOptionPress: GestureOptionPress?
 
-    private var currentAssistLayoutModifierIsPressed: Bool {
-        let down = AssistLayoutModifierPolicy.isPressed(
-            in: CGEventSource.flagsState(.combinedSessionState)
+    private var alternateAssistLayout: [SnapZone]? {
+        guard assistOffersAlternate, isEnabled, isControllerRunning, isUserSessionActive,
+              !isApplicationInteractionSuppressed, settings.assistLayoutSwitchingEnabled,
+              !isAssistPlacementPending, !isSnapPlacementInProgress, picker.isVisible,
+              let session = activeSession, !session.fixedGestureSlot else { return nil }
+        return AssistCompletionLayoutPolicy.alternateLayout(
+            occupiedZones: Set(session.occupiedZones.keys), currentLayout: session.layoutZones
         )
-        return gestureOptionPress?.permitsAssist(optionDown: down) ?? down
     }
 
     private func updateAssistLayoutModifierMonitoringState() {
-        guard isEnabled,
-              isControllerRunning,
-              isUserSessionActive,
-              !isApplicationInteractionSuppressed,
-              settings.assistLayoutSwitchingEnabled,
-              !isAssistPlacementPending,
-              !isSnapPlacementInProgress,
-              picker.isVisible,
-              let session = activeSession, !session.fixedGestureSlot,
-              AssistCompletionLayoutPolicy.layoutForModifierState(
-                  occupiedZones: Set(session.occupiedZones.keys),
-                  currentLayout: session.layoutZones,
-                  modifierIsPressed:
-                    currentAssistLayoutModifierIsPressed
-              ) != nil else {
+        guard alternateAssistLayout != nil else {
             stopAssistLayoutModifierMonitoring()
             return
         }
-
-        if assistLayoutModifierMonitorTimer == nil {
-            let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) {
-                [weak self] _ in
-                guard let self else { return }
-                self.applyAssistLayoutModifierState(self.currentAssistLayoutModifierIsPressed)
-            }
-            assistLayoutModifierMonitorTimer = timer
-            RunLoop.main.add(timer, forMode: .common)
-        }
-        if observedAssistLayoutModifierIsPressed == nil {
-            // presentAssist already resolved the initial surface from the
-            // current modifier state. Seed observation without rebuilding the
-            // same picker once more; only a later edge triggers a layout swap.
-            observedAssistLayoutModifierIsPressed =
-                currentAssistLayoutModifierIsPressed
+        guard assistOptionMonitor == nil else { return }
+        let flags = CGEventSource.flagsState(.combinedSessionState)
+        assistOptionToggle = AssistOptionToggle(flags: flags)
+        gestureOptionPress?.observe(optionDown: flags.contains(.maskAlternate))
+        // Observe edges without intercepting Option or polling between presses.
+        assistOptionMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard let self, event.keyCode == 58 || event.keyCode == 61 else { return }
+            self.handleAssistOption(CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
         }
     }
 
-    private func applyAssistLayoutModifierState(_ isPressed: Bool) {
-        guard observedAssistLayoutModifierIsPressed != isPressed else {
-            return
-        }
-        guard isEnabled,
-              isControllerRunning,
-              isUserSessionActive,
-              !isApplicationInteractionSuppressed,
-              settings.assistLayoutSwitchingEnabled,
-              !isAssistPlacementPending,
-              !isSnapPlacementInProgress,
-              picker.isVisible,
-              var session = activeSession, !session.fixedGestureSlot,
-              let layout = AssistCompletionLayoutPolicy.layoutForModifierState(
-                  occupiedZones: Set(session.occupiedZones.keys),
-                  currentLayout: session.layoutZones,
-                  modifierIsPressed: isPressed
-              ),
-              let displayID = session.displayID,
-              let screen = screen(withDisplayID: displayID) else {
-            stopAssistLayoutModifierMonitoring()
-            return
-        }
-        observedAssistLayoutModifierIsPressed = isPressed
-        guard Set(layout) != Set(session.layoutZones) else { return }
+    func handleAssistOption(_ flags: CGEventFlags) {
+        let down = flags.contains(.maskAlternate)
+        let permitted = gestureOptionPress?.permitsAssist(optionDown: down) ?? true
+        guard assistOptionToggle.pressed(flags), permitted, let layout = alternateAssistLayout,
+              var session = activeSession, let displayID = session.displayID,
+              let screen = screen(withDisplayID: displayID) else { return }
+        if let owner = pickerKeyboardOwner, windowService.windowServerSelectionSnapshot() != owner { return }
+        // Candidate availability is revalidated in presentAssist. The resulting
+        // layout belongs to this session, never to the physical key or defaults.
         session.layoutZones = layout
-        activeSession = session
-        presentAssist(session: session, on: screen)
+        presentAssist(session: session, on: screen, optionToggle: true)
     }
 
-    /// Modifier monitoring is derived Assist presentation work. It polls the
-    /// combined-session Option state only while the switchable picker is visible
-    /// and is revoked by every path that supersedes or ends that session. No
-    /// keyboard event is consumed and no persistent/global command is created.
     func stopAssistLayoutModifierMonitoring() {
-        assistLayoutModifierMonitorTimer?.invalidate()
-        assistLayoutModifierMonitorTimer = nil
-        observedAssistLayoutModifierIsPressed = nil
+        if let monitor = assistOptionMonitor { NSEvent.removeMonitor(monitor) }
+        assistOptionMonitor = nil
     }
 
     private func makeSession(startingWith zone: SnapZone, window: ManagedWindow, screen: NSScreen) -> LayoutSession {

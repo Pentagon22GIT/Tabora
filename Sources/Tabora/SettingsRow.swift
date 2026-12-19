@@ -42,6 +42,7 @@ final class SettingsSwitch: NSStackView {
 }
 
 final class SettingsRow: NSStackView {
+    static let textInset: CGFloat = 28
     var onEnter: (() -> Void)? { didSet { updateTrackingAreas() } }
     private var hoverArea: NSTrackingArea?
     private var drawsDivider = false
@@ -66,7 +67,7 @@ final class SettingsRow: NSStackView {
         alignment = .leading
         wantsLayer = true
         spacing = 4
-        edgeInsets = NSEdgeInsets(top: 8, left: 28, bottom: 8, right: 28)
+        edgeInsets = NSEdgeInsets(top: 8, left: Self.textInset, bottom: 8, right: Self.textInset)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -90,6 +91,6 @@ final class SettingsRow: NSStackView {
         let thickness = 1 / (window?.backingScaleFactor ?? 1)
         let bottom = isFlipped ? bounds.maxY - thickness : bounds.minY
         NSColor.separatorColor.setFill()
-        NSRect(x: bounds.minX + edgeInsets.left, y: bottom, width: bounds.width - edgeInsets.left - edgeInsets.right, height: thickness).fill()
+        NSRect(x: bounds.minX + Self.textInset, y: bottom, width: bounds.width - Self.textInset - edgeInsets.right, height: thickness).fill()
     }
 }

@@ -49,6 +49,7 @@
 
 ## 追加・変更時の監査
 
+- 「ガイド」の項目追加時は `GuideSection` の分類、`GuideTopic`、5言語の `operations.<項目>`、`operations.<項目>.detail` を対応させます。関連リンクには既存の設定名や操作名を使います。実演内のメニューでは項目名を線で表すため、描画用の翻訳は不要です。初回完了ボタン、アプリ別の `apps.disable.*` と無効数表示も明暗両方で幅を確認します。
 - すべての利用者向け文字列の生成点を`rg`で再走査し、menu、Alert、panel、overlay、accessibility label、権限説明を確認する。
 - `LocalizationTests`で初回mapping、初回だけの保存、不正値の日本語修復、5言語のkey集合、placeholder、InfoPlist key、Swift sourceの日本語literal不在を確認する。
 - `Package.swift`、Community / Official build、Official verificationが5つの`.lproj`と両`.strings`をbundleへ含めることを確認する。

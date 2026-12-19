@@ -369,6 +369,33 @@ final class NativeWindowIntegrationTests: XCTestCase {
         XCTAssertTrue(restored.allSatisfy { $0.isEnabled && $0.state == .on })
     }
 
+    func testRebuildingAppManagementReleasesOldDisclosure() throws {
+        _ = NSApplication.shared
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let registry = AppConstraintRegistry(store: ConstraintStore(fileURL: file))
+        let id = AppConstraintIdentity(kind: .nativeApplication, bundleIdentifier: "test.App", signingRequirement: "test")
+        try registry.registerApp(identity: id, displayName: "Example")
+        let controller = SettingsWindowController(constraintRegistry: registry)
+        defer { controller.close() }
+        let root = try XCTUnwrap(controller.window?.contentView)
+        func disclosure(in view: NSView) -> AppDisclosure? {
+            if let button = view as? AppDisclosure { return button }
+            for child in view.subviews {
+                if let button = disclosure(in: child) { return button }
+            }
+            return nil
+        }
+        weak var old: AppDisclosure?
+        try autoreleasepool {
+            controller.navigate(to: .page(.tabRecords))
+            old = try XCTUnwrap(disclosure(in: root))
+            old?.performClick(nil)
+            controller.navigate(to: .page(.tabRecords))
+            XCTAssertTrue(try XCTUnwrap(disclosure(in: root)).expanded)
+        }
+        XCTAssertNil(old)
+    }
+
     func testAppManagementRowsAndMultipleDeletionInEveryLanguageAndAppearance() throws {
         _ = NSApplication.shared
         let originalLanguage = L10n.language
@@ -404,6 +431,22 @@ final class NativeWindowIntegrationTests: XCTestCase {
             func inclusionSwitches() -> [SettingsSwitch] {
                 descendants(root).compactMap { $0 as? SettingsSwitch }.filter { $0.title == L10n.text("apps.include") }
             }
+            let disclosures = descendants(root).compactMap { $0 as? AppDisclosure }
+            XCTAssertEqual(disclosures.count, 3)
+            XCTAssertTrue(disclosures.allSatisfy { !$0.expanded })
+            root.layoutSubtreeIfNeeded()
+            let row = try XCTUnwrap(disclosures.first?.superview)
+            let collapsed = row.frame.height
+            XCTAssertLessThan(collapsed, 60)
+            XCTAssertTrue(inclusionSwitches().isEmpty)
+            for disclosure in disclosures { disclosure.performClick(nil) }
+            root.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(row.frame.height, collapsed + 80)
+            disclosures[0].performClick(nil)
+            root.layoutSubtreeIfNeeded()
+            XCTAssertEqual(row.frame.height, collapsed, accuracy: 1)
+            disclosures[0].performClick(nil)
+            XCTAssertTrue(disclosures.allSatisfy(\.expanded))
             XCTAssertEqual(inclusionSwitches().map(\.state), [.on, .on, .on])
             func setInclusion(_ state: NSControl.StateValue) throws {
                 let toggle = try XCTUnwrap(inclusionSwitches().first)
@@ -412,9 +455,18 @@ final class NativeWindowIntegrationTests: XCTestCase {
                 XCTAssertTrue(inclusionSwitches().first?.control === toggle.control)
                 XCTAssertEqual(inclusionSwitches().first?.state, state)
             }
+            let option = try XCTUnwrap(descendants(root).compactMap { $0 as? NSButton }.first {
+                $0.action == NSSelectorFromString("changeInputRestriction:") && $0.tag == 0
+            })
+            option.performClick(nil)
+            XCTAssertTrue(registry.record(for: ids[0])?.excludes(.gesture) == true)
             try setInclusion(.off)
+            XCTAssertFalse(option.isEnabled)
+            XCTAssertEqual(option.state, .on)
             XCTAssertEqual(registry.record(for: ids[0])?.snapExcluded, true)
             try setInclusion(.on)
+            XCTAssertTrue(option.isEnabled)
+            XCTAssertEqual(option.state, .on)
             XCTAssertNotEqual(registry.record(for: ids[0])?.snapExcluded, true)
             func capturePreview(_ name: String) throws {
                 guard language == .japanese, let folder = ProcessInfo.processInfo.environment["TABORA_MANAGEMENT_PREVIEW"] else { return }
@@ -432,6 +484,28 @@ final class NativeWindowIntegrationTests: XCTestCase {
             for appearance in [NSAppearance.Name.aqua, .darkAqua] {
                 window.appearance = NSAppearance(named: appearance)
                 root.layoutSubtreeIfNeeded()
+                func label(_ title: String, in view: NSView) throws -> NSTextField {
+                    try XCTUnwrap(descendants(view).compactMap { $0 as? NSTextField }.first { $0.stringValue == title })
+                }
+                // AppKit's label and symbol frames include different drawing margins.
+                func frame(_ view: NSView) -> CGRect {
+                    view.superview!.convert(view.alignmentRect(forFrame: view.frame), to: root)
+                }
+                let heading = try label(L10n.text("settings.constraints.confirm_new"), in: root)
+                let leading = frame(heading).minX
+                for disclosure in disclosures {
+                    let container = try XCTUnwrap(disclosure.superview)
+                    let name = try label(try XCTUnwrap(disclosure.toolTip), in: disclosure)
+                    let arrow = try XCTUnwrap(disclosure.subviews.compactMap { $0 as? NSImageView }.first)
+                    XCTAssertEqual(frame(name).minX, leading, accuracy: 1)
+                    let marginCenter = (frame(container).minX + leading) / 2
+                    XCTAssertEqual(frame(arrow).midX, marginCenter + 2, accuracy: 0.5)
+                    XCTAssertLessThan(frame(arrow).maxX, leading)
+                    for key in ["apps.include", "apps.sizes"] {
+                        let text = try label(L10n.text(key), in: container)
+                        XCTAssertEqual(frame(text).minX, leading, accuracy: 1)
+                    }
+                }
                 for selector in ["addManagedApp", "acquireConstraintSizes:", "toggleAppDeletion", "deleteConstraintRecord:"] {
                     let control = try button(selector)
                     let rect = control.convert(control.bounds, to: root)
@@ -440,6 +514,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
                     XCTAssertLessThanOrEqual(rect.maxX, root.bounds.maxX)
                     XCTAssertGreaterThanOrEqual(control.bounds.width + 2, control.intrinsicContentSize.width)
                 }
+                try exportReview(root, language.rawValue + "-" + appearance.rawValue + "-apps")
                 try capturePreview(appearance.rawValue)
             }
             if language == .japanese {
@@ -730,6 +805,142 @@ final class NativeWindowIntegrationTests: XCTestCase {
                 let image = NSBitmapImageRep(cgImage: try observedImage(CGWindowID(window.windowNumber)))
                 let png = try XCTUnwrap(image.representation(using: .png, properties: [:]))
                 try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("general-\(name.rawValue).png"))
+            }
+        }
+    }
+
+    private func exportReview(_ view: NSView, _ name: String) throws {
+        guard let folder = ProcessInfo.processInfo.environment["TABORA_GUIDE_REVIEW"] else { return }
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+    }
+
+    func testOperationsGuideNavigationAndAppearance() throws {
+        _ = NSApplication.shared
+        let original = L10n.language
+        defer { L10n.language = original }
+        func descendants(_ view: NSView) -> [NSView] {
+            view.subviews + view.subviews.flatMap(descendants)
+        }
+        for language in AppLanguage.allCases {
+            L10n.language = language
+            let controller = SettingsWindowController()
+            let window = try XCTUnwrap(controller.window)
+            defer { window.close() }
+            window.animationBehavior = .none
+            let root = try XCTUnwrap(window.contentView)
+            controller.show(destination: .page(.guide))
+            for name in [NSAppearance.Name.aqua, .darkAqua] {
+                window.appearance = NSAppearance(named: name)
+                var fixedY: CGFloat?
+                for topic in GuideTopic.allCases {
+                    controller.navigate(to: .topic(topic))
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.035))
+                    root.layoutSubtreeIfNeeded()
+                    let views = descendants(root)
+                    let hosts = views.compactMap { $0 as? NSHostingView<OperationPreview> }
+                    XCTAssertEqual(hosts.count, 1)
+                    let host = try XCTUnwrap(hosts.first)
+                    XCTAssertEqual(host.rootView.title, topic.title)
+                    XCTAssertNil(host.enclosingScrollView)
+                    let frame = host.convert(host.bounds, to: root)
+                    if let fixedY { XCTAssertEqual(frame.midY, fixedY, accuracy: 1) }
+                    fixedY = frame.midY
+                    XCTAssertEqual(frame.height, 140, accuracy: 1)
+                    let rows = views.compactMap { $0 as? SettingsRow }
+                    let section = try XCTUnwrap(GuideSection.allCases.first { $0.topics.contains(topic) })
+                    XCTAssertEqual(rows.count, section.topics.count)
+                    XCTAssertEqual(rows.filter(\.showsPreview).count, 1)
+                    let selected = try XCTUnwrap(rows.first { $0.showsPreview })
+                    let groups = views.compactMap { $0 as? GuideSectionStack }
+                    XCTAssertEqual(groups.count, 1)
+                    XCTAssertTrue(rows.allSatisfy { $0.layer?.cornerRadius == 0 })
+                    let bar = try XCTUnwrap(views.compactMap { $0 as? NSSegmentedControl }.first)
+                    XCTAssertFalse(bar.isHidden)
+                    XCTAssertNil(bar.enclosingScrollView)
+                    XCTAssertEqual(bar.segmentCount, GuideSection.allCases.count)
+                    XCTAssertEqual((0..<bar.segmentCount).compactMap { bar.label(forSegment: $0) },
+                                   GuideSection.allCases.map(\.title))
+                    XCTAssertEqual(bar.label(forSegment: bar.selectedSegment), section.title)
+                    XCTAssertGreaterThanOrEqual(bar.frame.width + 1, bar.intrinsicContentSize.width)
+                    let barFrame = bar.convert(bar.bounds, to: root)
+                    XCTAssertLessThanOrEqual(barFrame.maxY, frame.minY)
+                    XCTAssertTrue(views.compactMap { $0 as? NSTextField }.contains { $0.stringValue == topic.title })
+                    let clip = try XCTUnwrap(selected.enclosingScrollView?.contentView)
+                    func assertInViewport(_ view: NSView, line: UInt = #line) {
+                        let rect = view.convert(view.bounds, to: clip)
+                        XCTAssertTrue(clip.bounds.insetBy(dx: -1, dy: -1).contains(rect),
+                                      "\(language) \(topic) \(rect) \(clip.bounds)", line: line)
+                    }
+                    assertInViewport(selected)
+                    for button in views.compactMap({ $0 as? GuideButton }) {
+                        XCTAssertGreaterThanOrEqual(button.bounds.width+1, button.intrinsicContentSize.width)
+                        XCTAssertLessThanOrEqual(button.convert(button.bounds, to: root).maxX, root.bounds.maxX-15)
+                    }
+                    if section == .choices {
+                        for row in rows { assertInViewport(row) }
+                    }
+                    if [.menu, .tabSlots, .undo].contains(topic) {
+                        try exportReview(root, language.rawValue + "-" + name.rawValue + "-" + topic.rawValue)
+                    }
+                }
+                let bar = try XCTUnwrap(descendants(root).compactMap { $0 as? NSSegmentedControl }.first)
+                for (i, section) in GuideSection.allCases.enumerated() {
+                    bar.selectedSegment = i
+                    XCTAssertTrue(bar.sendAction(try XCTUnwrap(bar.action), to: bar.target))
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                    let views = descendants(root)
+                    let host = try XCTUnwrap(views.compactMap { $0 as? NSHostingView<OperationPreview> }.first)
+                    XCTAssertEqual(host.rootView.title, section.topics.first?.title)
+                    let rows = views.compactMap { $0 as? SettingsRow }
+                    XCTAssertEqual(rows.compactMap { ($0.arrangedSubviews.first as? GuideButton)?.title },
+                                   section.topics.map(\.title))
+                    let clip = try XCTUnwrap(rows.first?.enclosingScrollView?.contentView)
+                    XCTAssertEqual(clip.bounds.minY, 0, accuracy: 1)
+                    if section == .choices {
+                        let link = try XCTUnwrap(views.compactMap { $0 as? GuideButton }.first {
+                            $0.title == SettingsDestination.assist.label + "  ›"
+                        })
+                        link.performClick(nil)
+                        XCTAssertTrue(bar.isHidden)
+                        let back = try XCTUnwrap(descendants(root).compactMap { $0 as? NSButton }.first {
+                            $0.action == NSSelectorFromString("returnToGuide")
+                        })
+                        back.performClick(nil)
+                        RunLoop.main.run(until: Date().addingTimeInterval(0.04))
+                        XCTAssertFalse(bar.isHidden)
+                        XCTAssertEqual(bar.selectedSegment, i)
+                        let restored = try XCTUnwrap(descendants(root).compactMap { $0 as? NSHostingView<OperationPreview> }.first)
+                        XCTAssertEqual(restored.rootView.title, GuideTopic.option.title)
+                    }
+                }
+                let undo = try XCTUnwrap(descendants(root).compactMap { $0 as? GuideButton }.first {
+                    $0.title == GuideTopic.undo.title
+                })
+                undo.performClick(nil)
+                let link = try XCTUnwrap(descendants(root).compactMap { $0 as? GuideButton }.first {
+                    $0.title == SettingsDestination.command(.restoreLast).label + "  ›"
+                })
+                link.performClick(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                let button = try XCTUnwrap(descendants(root).compactMap { $0 as? NSButton }.first {
+                    $0.identifier?.rawValue == ShortcutAction.restoreLast.rawValue
+                })
+                XCTAssertGreaterThan(button.visibleRect.height, 5)
+                let back = try XCTUnwrap(descendants(root).compactMap { $0 as? NSButton }.first {
+                    $0.action == NSSelectorFromString("returnToGuide")
+                })
+                XCTAssertFalse(back.isHidden)
+                XCTAssertTrue(bar.isHidden)
+                back.performClick(nil)
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+                let restored = try XCTUnwrap(descendants(root).compactMap { $0 as? NSHostingView<OperationPreview> }.first)
+                XCTAssertEqual(restored.rootView.title, GuideTopic.undo.title)
+                XCTAssertEqual(bar.label(forSegment: bar.selectedSegment), GuideSection.recovery.title)
+                XCTAssertTrue(back.isHidden)
             }
         }
     }
@@ -1615,6 +1826,14 @@ final class NativeWindowIntegrationTests: XCTestCase {
         dismissed.performClose(nil)
         XCTAssertEqual(completions, 2)
         XCTAssertNil(RecordingReturn.pending(in: defaults))
+        XCTAssertFalse(restored.openOperations)
+        RecordingReturn.guide.save(in: defaults)
+        let (withGuide, finalWindow) = try openedGuide()
+        withGuide.showOperations()
+        XCTAssertTrue(withGuide.openOperations)
+        XCTAssertFalse(finalWindow.isVisible)
+        XCTAssertEqual(completions, 3)
+        XCTAssertNil(RecordingReturn.pending(in: defaults))
     }
 
     @MainActor
@@ -1709,6 +1928,28 @@ final class NativeWindowIntegrationTests: XCTestCase {
     }
 
     @MainActor
+    func testLearnMoreRequiresFinalPageAndOnlyOpensOnce() throws {
+        _ = NSApplication.shared
+        let defaults = MemoryInstallationDefaults()
+        let early = SetupGuide(defaults: defaults, controlGranted: { true })
+        early.showOperations()
+        XCTAssertFalse(early.openOperations)
+        SetupProgress(stage: .finish, language: .japanese, wantsCapture: false, login: false,
+                      gestures: false, migration: false, selected: []).save(in: defaults)
+        let guide = SetupGuide(defaults: defaults, controlGranted: { true })
+        var routes: [Bool] = []
+        guide.onComplete = { [weak guide] in routes.append(guide?.openOperations == true) }
+        guide.show()
+        XCTAssertEqual(guide.stage, .finish)
+        XCTAssertFalse(guide.openOperations)
+        guide.showOperations()
+        XCTAssertEqual(routes, [true])
+        XCTAssertNil(SetupProgress.load(in: defaults))
+        XCTAssertFalse(InstallationLifecycle.needsSetup(domain: "dev.pent.Tabora", defaults: defaults))
+        XCTAssertFalse(NSApp.windows.contains { $0.delegate === guide && $0.isVisible })
+    }
+
+    @MainActor
     func testSetupCloseKeepsDraftUntilFinalPageEvenWithoutCapture() throws {
         _ = NSApplication.shared
         let defaults = MemoryInstallationDefaults()
@@ -1748,6 +1989,7 @@ final class NativeWindowIntegrationTests: XCTestCase {
         XCTAssertNil(SetupProgress.load(in: defaults))
         try XCTUnwrap(NSApp.windows.first { $0.delegate === final }).performClose(nil)
         XCTAssertEqual(completions, 1)
+        XCTAssertFalse(final.openOperations)
     }
 
     @MainActor
@@ -1777,6 +2019,9 @@ final class NativeWindowIntegrationTests: XCTestCase {
                     RunLoop.main.run(until: Date().addingTimeInterval(0.06))
                     host.layoutSubtreeIfNeeded()
                     window.displayIfNeeded()
+                    if stage == .finish {
+                        try exportReview(host, language.rawValue + "-" + appearance.rawValue + "-finish")
+                    }
                     let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
                     host.cacheDisplay(in: host.bounds, to: bitmap)
                     let color = try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 30)?.usingColorSpace(.sRGB))
@@ -1883,6 +2128,258 @@ extension NativeWindowIntegrationTests {
                             try png.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name))
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+extension NativeWindowIntegrationTests {
+    func testRegionSelectionUsesPhysicalWindowAndOnlySurvivesExplicitOption() {
+        _ = NSApplication.shared
+        let picker = WindowPickerPanel()
+        defer { picker.hide() }
+        let screen = CGRect(x: 100, y: 120, width: 760, height: 500)
+        let windows = (1...4).map { id in
+            ManagedWindow(element: AXUIElementCreateApplication(getpid()), pid: getpid(),
+                          title: "Identical", appIcon: nil, frame: screen, isMinimized: false,
+                          isFullscreen: false, cgWindowID: CGWindowID(id))
+        }
+        let a = windows[0], b = windows[1], c = windows[2], d = windows[3]
+        var selected: [(CGWindowID?, SnapZone)] = []
+        let confirm: (ManagedWindow, SnapZone) -> Void = { selected.append(($0.cgWindowID, $1)) }
+        func frames(_ zones: [SnapZone: [ManagedWindow]]) -> [SnapZone: CGRect] {
+            Dictionary(uniqueKeysWithValues: zones.keys.map { ($0, $0.frame(in: screen)) })
+        }
+        func rebuild(_ zones: [SnapZone: [ManagedWindow]], option: Bool = true) {
+            XCTAssertTrue(picker.updateLayout(preservingOptionSelection: option, windowsByZone: zones,
+                zoneFrames: frames(zones), onCancel: {}, onSelect: confirm))
+        }
+        let split: [SnapZone: [ManagedWindow]] = [.bottomRight: [b, c, a], .topRight: [a, b], .topLeft: []]
+        picker.show(windowsByZone: split, zoneFrames: frames(split), previewsEnabled: false,
+                    previewProvider: { _, _ in nil }, onCancel: {}, onSelect: confirm)
+        XCTAssertNil(picker.cursor)
+        XCTAssertFalse(picker.moveOrConfirm(.down))
+        XCTAssertTrue(picker.moveOrConfirm(.previous))
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 1))
+        XCTAssertTrue(picker.moveOrConfirm(.down))
+        XCTAssertEqual(picker.cursor, .init(region: 1, index: 0))
+        XCTAssertTrue(picker.moveOrConfirm(.next))
+        XCTAssertTrue(picker.moveOrConfirm(.up)) // c missing above: first available
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 0))
+        XCTAssertTrue(picker.moveOrConfirm(.down))
+        XCTAssertEqual(picker.cursor, .init(region: 1, index: 2))
+        rebuild([.topRight: [a, b], .bottomRight: [d, a]])
+        XCTAssertEqual(picker.cursor, .init(region: 1, index: 1))
+        rebuild([.rightHalf: [b, d, a]])
+        for key in [PickerKey.up, .down, .left, .right] {
+            XCTAssertTrue(picker.moveOrConfirm(key))
+            XCTAssertEqual(picker.cursor, .init(region: 0, index: 2))
+        }
+        rebuild(split)
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 0))
+        rebuild([.rightHalf: [c, d]])
+        XCTAssertNil(picker.cursor)
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        XCTAssertTrue(picker.moveOrConfirm(.next))
+        rebuild(split, option: false)
+        XCTAssertNil(picker.cursor)
+        XCTAssertTrue(picker.moveOrConfirm(.previous))
+        XCTAssertTrue(picker.moveOrConfirm(.down))
+        var ownerIsCurrent = true
+        XCTAssertTrue(picker.moveOrConfirm(.confirm, validateReturn: { ownerIsCurrent }))
+        XCTAssertTrue(picker.pendingReturnIsValid)
+        ownerIsCurrent = false
+        XCTAssertFalse(picker.pendingReturnIsValid)
+        XCTAssertEqual(selected.count, 1)
+        XCTAssertEqual(selected.first?.0, b.cgWindowID)
+        XCTAssertEqual(selected.first?.1, .bottomRight)
+        rebuild(split)
+        XCTAssertNil(picker.cursor)
+        XCTAssertTrue(picker.pendingReturnIsValid)
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        XCTAssertTrue(picker.moveOrConfirm(.next))
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 0))
+        picker.relinquishKeyboard()
+        XCTAssertNil(picker.cursor)
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+    }
+
+    func testKeyboardInterruptionDisarmsOnlyCurrentReturnAndKeepsMouseAvailable() throws {
+        let app = NSApplication.shared
+        let existing = Set(app.windows.map(ObjectIdentifier.init))
+        let picker = WindowPickerPanel()
+        defer { picker.hide() }
+        let frame = CGRect(x: 100, y: 120, width: 400, height: 300)
+        let window = ManagedWindow(element: AXUIElementCreateApplication(getpid()), pid: getpid(),
+            title: "Example", appIcon: nil, frame: frame, isMinimized: false, isFullscreen: false, cgWindowID: 1)
+        var selections = 0
+        func present() {
+            picker.show(windowsByZone: [.rightHalf: [window]], zoneFrames: [.rightHalf: frame],
+                        previewsEnabled: false, previewProvider: { _, _ in nil }, onCancel: {},
+                        onSelect: { _, _ in selections += 1 })
+            XCTAssertTrue(picker.moveOrConfirm(.next))
+        }
+        present()
+        let old = picker.presentationGeneration
+        XCTAssertTrue(picker.moveOrConfirm(.confirm, validateReturn: { true }))
+        XCTAssertTrue(picker.hasPendingReturn)
+        picker.keyboardInterrupted(generation: old)
+        XCTAssertNil(picker.cursor)
+        XCTAssertFalse(picker.pendingReturnIsValid)
+        present()
+        picker.keyboardInterrupted(generation: old)
+        XCTAssertNotNil(picker.cursor)
+        picker.keyboardInterrupted(generation: picker.presentationGeneration)
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        XCTAssertTrue(picker.isVisible)
+        XCTAssertFalse(picker.hasPendingReturn)
+        XCTAssertEqual(selections, 1)
+        let panel = try XCTUnwrap(app.windows.first {
+            !existing.contains(ObjectIdentifier($0)) && $0.isVisible && $0.frame == frame
+        })
+        let scroll = try XCTUnwrap(panel.contentView?.subviews.compactMap { $0 as? NSScrollView }.first)
+        let card = try XCTUnwrap(scroll.documentView?.subviews.first as? NSButton)
+        card.performClick(nil)
+        XCTAssertEqual(selections, 2)
+        XCTAssertTrue(picker.pendingReturnIsValid)
+        XCTAssertFalse(picker.hasPendingReturn)
+    }
+
+    func testKeyboardPlacementScrollAndRebuild() throws {
+        let app = NSApplication.shared
+        let existing = Set(app.windows.map(ObjectIdentifier.init))
+        let picker = WindowPickerPanel()
+        defer { picker.hide() }
+        let icon = try XCTUnwrap(NSImage(systemSymbolName: "app", accessibilityDescription: nil))
+        let frame = CGRect(x: 150, y: 150, width: 420, height: 280)
+        let windows = (1...38).map { i in
+            ManagedWindow(element: AXUIElementCreateApplication(getpid()), pid: getpid(),
+                title: "Example \(i)", appIcon: icon, frame: frame, isMinimized: false,
+                isFullscreen: false, cgWindowID: CGWindowID(i))
+        }
+        var confirmed: [String] = []
+        picker.show(windowsByZone: [.topLeft: windows, .topRight: [windows[0]]],
+                    zoneFrames: [.topLeft: frame, .topRight: frame.offsetBy(dx: 420, dy: 0)],
+                    previewsEnabled: false, previewProvider: { _, _ in nil }, onCancel: {},
+                    onSelect: { window, zone in confirmed.append(zone.rawValue + window.title) })
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        for _ in windows { XCTAssertTrue(picker.moveOrConfirm(.next)) }
+        let panel = try XCTUnwrap(app.windows.first { !existing.contains(ObjectIdentifier($0)) && $0.frame == frame })
+        let root = try XCTUnwrap(panel.contentView)
+        let scroll = try XCTUnwrap(root.subviews.compactMap { $0 as? NSScrollView }.first)
+        let canvas = try XCTUnwrap(scroll.documentView)
+        let selected = try XCTUnwrap(canvas.subviews.last)
+        XCTAssertTrue(scroll.documentVisibleRect.contains(selected.frame))
+        XCTAssertGreaterThan(scroll.documentVisibleRect.minY, 0)
+        XCTAssertEqual(selected.layer?.borderWidth, 3)
+        try exportReview(root, "picker")
+        XCTAssertTrue(picker.moveOrConfirm(.next))
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 0))
+        XCTAssertTrue(picker.moveOrConfirm(.previous))
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 37))
+        XCTAssertTrue(picker.moveOrConfirm(.right))
+        XCTAssertEqual(picker.cursor, .init(region: 1, index: 0))
+        XCTAssertTrue(picker.moveOrConfirm(.left))
+        XCTAssertEqual(picker.cursor, .init(region: 0, index: 0))
+        XCTAssertTrue(picker.moveOrConfirm(.previous))
+        XCTAssertTrue(picker.moveOrConfirm(.confirm))
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        XCTAssertEqual(confirmed, ["topLeftExample 38"])
+        XCTAssertTrue(picker.updateLayout(windowsByZone: [.leftHalf: windows], zoneFrames: [.leftHalf: frame],
+            onCancel: {}, onSelect: { _, _ in XCTFail("Stale selection") }))
+        XCTAssertNil(picker.cursor)
+        XCTAssertFalse(picker.moveOrConfirm(.confirm))
+        picker.hide()
+        XCTAssertFalse(picker.moveOrConfirm(.next))
+    }
+}
+
+extension NativeWindowIntegrationTests {
+    @MainActor
+    func testGuideAndDragDetectionUseSamePlacementPreview() throws {
+        _ = NSApplication.shared
+        let settings = AppSettings(defaults: MemoryInstallationDefaults())
+        let size = PreviewWindow.screenSize
+        for theme in [ColorScheme.light, .dark] {
+            let appearance = try XCTUnwrap(NSAppearance(named: theme == .light ? .aqua : .darkAqua))
+            for scale in [1, 2] {
+                let view = Canvas { context, _ in
+                    for row in 0..<2 {
+                        var part = context
+                        part.translateBy(x: 0, y: CGFloat(row) * size.height)
+                        part.fill(Path(CGRect(origin: .zero, size: size)), with: .color(PreviewWindow.screenBackground))
+                        DragDetectionExample.draw(part, size: size, scene: row == 0 ? .edge : .corner,
+                                                  time: 2.92, settings: settings)
+                        part.translateBy(x: size.width, y: 0)
+                        GuideDrawing.draw(row == 0 ? .edgePlacement : .corner, in: part, size: size, phase: 0.46)
+                    }
+                }.frame(width: size.width * 2, height: size.height * 2).environment(\.colorScheme, theme)
+                let renderer = ImageRenderer(content: view)
+                renderer.scale = CGFloat(scale)
+                var result: CGImage?
+                appearance.performAsCurrentDrawingAppearance { result = renderer.cgImage }
+                let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(result))
+                func rgb(_ x: Int, _ y: Int) throws -> [CGFloat] {
+                    let c = try XCTUnwrap(bitmap.colorAt(x: x*scale, y: y*scale)?.usingColorSpace(.sRGB))
+                    return [c.redComponent, c.greenComponent, c.blueComponent]
+                }
+                // Check the fill, stroke and overlap with the dragged window. The detection
+                // settings also highlight the trigger strip outside the miniature work area.
+                for row in 0..<2 {
+                    let y = row * Int(size.height)
+                    let fill = try rgb(90, y+32)
+                    let edge = try rgb(8, y+32)
+                    XCTAssertGreaterThan(abs(fill[0] - edge[0]), 0.08)
+                    for (x, dy) in [(90, 32), (8, 32), (22, row == 0 ? 84 : 34)] {
+                        let reference = try rgb(x, y+dy)
+                        let guide = try rgb(x+Int(size.width), y+dy)
+                        for (a, b) in zip(reference, guide) {
+                            XCTAssertEqual(a, b, accuracy: 2.0/255, "row=\(row) x=\(x) y=\(dy) scale=\(scale)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testGuideFilmstripInBothAppearances() throws {
+        _ = NSApplication.shared
+        let original = L10n.language
+        defer { L10n.language = original }
+        let phases: [CGFloat] = [0.08, 0.31, 0.42, 0.54, 0.56, 0.69, 0.84, 0.97]
+        let topics = GuideTopic.allCases
+        for theme in [ColorScheme.light, .dark] {
+            for language in AppLanguage.allCases {
+                L10n.language = language
+                let view = Canvas { context, _ in
+                    for (row, topic) in topics.enumerated() {
+                        for (col, t) in phases.enumerated() {
+                            var part = context
+                            part.translateBy(x: CGFloat(col*228), y: CGFloat(row*144))
+                            part.fill(Path(CGRect(origin: .zero, size: PreviewWindow.screenSize)),
+                                      with: .color(PreviewWindow.screenBackground))
+                            GuideDrawing.draw(topic, in: part, size: PreviewWindow.screenSize, phase: t)
+                        }
+                    }
+                }.frame(width: CGFloat(phases.count*228), height: CGFloat(topics.count*144))
+                    .environment(\.colorScheme, theme)
+                let renderer = ImageRenderer(content: view)
+                let appearance = try XCTUnwrap(NSAppearance(named: theme == .light ? .aqua : .darkAqua))
+                var result: CGImage?
+                appearance.performAsCurrentDrawingAppearance { result = renderer.cgImage }
+                let image = NSBitmapImageRep(cgImage: try XCTUnwrap(result))
+                XCTAssertEqual(image.pixelsWide, phases.count*228)
+                for row in topics.indices {
+                    for col in phases.indices {
+                        let pixel = try XCTUnwrap(image.colorAt(x: col*228+110, y: row*144+68))
+                        XCTAssertGreaterThan(pixel.alphaComponent, 0.99)
+                    }
+                }
+                if let folder = ProcessInfo.processInfo.environment["TABORA_GUIDE_REVIEW"] {
+                    let file = language.rawValue + (theme == .light ? "-light" : "-dark") + "-frames.png"
+                    try image.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(file))
                 }
             }
         }

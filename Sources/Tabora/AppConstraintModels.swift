@@ -117,10 +117,31 @@ struct AppConstraintIdentity: Codable, Hashable {
     }
 }
 
+enum SnapRestriction: String, CaseIterable, Codable {
+    case gesture, drag, shortcut
+
+    init?(_ input: SnapInput) {
+        switch input {
+        case .gesture: self = .gesture
+        case .drag: self = .drag
+        case .shortcut: self = .shortcut
+        case .menu, .assist: return nil
+        }
+    }
+}
+
 struct AppConstraintRecord: Codable, Equatable {
     let identity: AppConstraintIdentity
     var displayName: String
     var snapExcluded: Bool?
+    // Absent in v1.0 records. Independent of the parent and of measured bounds.
+    var disabledInputs: Set<SnapRestriction>?
+
+    func excludes(_ input: SnapInput) -> Bool {
+        if snapExcluded == true { return true }
+        guard let route = SnapRestriction(input) else { return false }
+        return disabledInputs?.contains(route) == true
+    }
     var bounds: [AppConstraintBound: ConstraintBoundState]
     var candidateConflictBounds: Set<AppConstraintBound>
     var verificationRequiredBounds: Set<AppConstraintBound>

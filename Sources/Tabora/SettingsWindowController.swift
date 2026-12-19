@@ -29,10 +29,11 @@ enum SettingsTitleFont {
 }
 
 enum SettingsCategory: Int, CaseIterable {
-    case general, resize, movement, ratios, tabRecords, gesture, detection, commands, experimental
+    case general, resize, movement, ratios, tabRecords, gesture, detection, commands, guide, experimental
 
     var symbol: String {
         switch self {
+        case .guide: return "book"
         case .general: return "gearshape"
         case .ratios: return "rectangle.split.2x1"
         case .commands: return "command"
@@ -47,6 +48,7 @@ enum SettingsCategory: Int, CaseIterable {
 
     var title: String {
         switch self {
+        case .guide: return L10n.text("operations.title")
         case .movement: return L10n.text("settings.general.window_movement")
         case .resize: return L10n.text("settings.section.resize")
         case .gesture: return L10n.text("settings.nav.gesture")
@@ -114,6 +116,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     var onResetState: (() -> Void)?
     private let controlStatus = NSTextField.primaryLabel("")
     private let captureStatus = NSTextField.primaryLabel("")
+    var onInputRestrictionsChanged: (() -> Void)?
+    private var expandedApps = Set<AppConstraintIdentity>()
+    private var updateAppRows: [AppConstraintIdentity: (AppConstraintRecord) -> Void] = [:]
     var onAppExclusionsChanged: (() -> Void)?
     var onRemoval: ((AppRemovalChoice) -> Void)?
     private var informationWindow: InitialSetupWindowController?
@@ -236,6 +241,8 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     func windowWillClose(_ notification: Notification) {
+        scrollGeneration += 1
+        navigationRing?.removeFromSuperlayer()
         selectingApps = false
         selectedApps.removeAll()
         setPreviewActive(false)
@@ -263,7 +270,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
 
     @objc private func refreshPreviewActivity() {
         guard let window else { return }
-        setPreviewActive(NSApp.isActive && window.isKeyWindow && window.isVisible &&
+        setPreviewActive(NSApp.isActive && !NSApp.isHidden && window.isKeyWindow && window.isVisible &&
                          !window.isMiniaturized && window.occlusionState.contains(.visible))
     }
 
@@ -391,17 +398,131 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         windowPreviewsCheckbox.state = allowed && settings.windowPreviewsEnabled ? .on : .off
     }
 
-    func show() {
+    func show(destination: SettingsDestination? = nil) {
         refreshPermissions()
         refreshDisplayRatios()
         pendingLanguage = L10n.language
         refresh()
         refreshExperimentalWorkspaceState()
         onVisibilityChange?(true)
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
+        if let destination { navigate(to: destination) }
         showWindow(nil)
         refreshPreviewActivity()
         NSApplication.shared.activate(ignoringOtherApps: true)
-        positionScrollViewAtTop()
+        if destination == nil { positionScrollViewAtTop() }
+    }
+
+    private var guideRows: [GuideTopic: (row: SettingsRow, section: GuideSection)] = [:]
+    private var guideGroups: [GuideSection: GuideSectionStack] = [:]
+    private var guideReturnTopic: GuideTopic?
+    private let guideReturn = NSButton()
+    private let guideBar = NSSegmentedControl()
+
+    @objc private func returnToGuide() {
+        if let guideReturnTopic { navigate(to: .topic(guideReturnTopic)) }
+    }
+    private var scrollGeneration = 0
+    private var navigating = false
+    private weak var navigationRing: CALayer?
+    private var linkedPointer: CGPoint?
+
+    private func makeOperationsGuide() {
+        guideBar.trackingMode = .selectOne
+        guideBar.segmentStyle = .roundRect
+        guideBar.segmentDistribution = .fill
+        guideBar.segmentCount = GuideSection.allCases.count
+        guideBar.font = .systemFont(ofSize: 13, weight: .medium)
+        guideBar.setAccessibilityLabel(SettingsCategory.guide.title)
+        guideBar.target = self
+        guideBar.action = #selector(changeGuideSection)
+        for (i, section) in GuideSection.allCases.enumerated() {
+            guideBar.setLabel(section.title, forSegment: i)
+            let group = GuideSectionStack()
+            for topic in section.topics {
+                let index = previewItems.count
+                let title = GuideButton(title: topic.title) { [weak self] in self?.displayPreview(index) }
+                group.addArrangedSubview(title)
+                group.addArrangedSubview(note(topic.detailKey))
+                let links = topic.links.map { destination in
+                    GuideButton(title: destination.label + "  ›", link: true) { [weak self] in
+                        guard let self else { return }
+                        self.guideReturnTopic = topic
+                        self.navigate(to: destination)
+                        self.guideReturn.isHidden = destination.category == .guide
+                    }
+                }
+                if !links.isEmpty {
+                    let line = NSStackView(views: links)
+                    line.spacing = 18
+                    group.addArrangedSubview(line)
+                }
+                demo(.guide(topic), title: topic.title, from: title, in: group)
+                guideRows[topic] = (previewItems[index].anchor, section)
+            }
+            styleSettingGroups(group)
+            guideGroups[section] = group
+        }
+        guideBar.selectedSegment = 0
+    }
+
+    @objc private func changeGuideSection() {
+        guard GuideSection.allCases.indices.contains(guideBar.selectedSegment) else { return }
+        showSettingsCategory(.guide, resetScroll: true)
+        linkedPointer = NSEvent.mouseLocation
+    }
+
+    func navigate(to destination: SettingsDestination) {
+        guard let row = rows.firstIndex(where: { $0.1 == destination.category }) else { return }
+        finishRecording()
+        if case .topic(let topic) = destination, let section = guideRows[topic]?.section,
+           let index = GuideSection.allCases.firstIndex(of: section) {
+            guideBar.selectedSegment = index
+        }
+        if case .topic(let topic) = destination, selectedCategory == .guide,
+           guideRows[topic]?.row.isDescendant(of: settingsDocumentView) == true {
+            navigationRing?.removeFromSuperlayer()
+        } else {
+            navigating = true
+            navigation.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            navigation.scrollRowToVisible(row)
+            navigating = false
+            showSettingsCategory(destination.category, resetScroll: false)
+        }
+        let target: NSView?
+        switch destination {
+        case .page: target = nil
+        case .topic(let topic): target = guideRows[topic]?.row
+        case .command(let action): target = shortcutButtons[action]
+        case .edges: target = edgeThresholdSlider
+        case .previews: target = windowPreviewsCheckbox
+        case .linked: target = linkedResizeCheckbox
+        case .assist: target = assistLayoutSwitchingCheckbox
+        }
+        guard let target else { positionScrollViewAtTop(); return }
+        linkedPointer = NSEvent.mouseLocation
+        let index = previewItems.firstIndex { target === $0.anchor || target.isDescendant(of: $0.anchor) }
+        if let index { displayPreview(index) }
+        let anchor = index.map { previewItems[$0].anchor as NSView } ?? target
+        scrollGeneration += 1
+        let generation = scrollGeneration
+        DispatchQueue.main.async { [weak self, weak anchor] in
+            guard let self, generation == self.scrollGeneration, let anchor,
+                  anchor.isDescendant(of: self.settingsDocumentView) else { return }
+            self.window?.contentView?.layoutSubtreeIfNeeded()
+            let rect = anchor.convert(anchor.bounds, to: self.settingsDocumentView)
+            self.settingsDocumentView.scrollToVisible(rect.insetBy(dx: 0, dy: -8))
+            if case .topic = destination { return }
+            let ring = CALayer()
+            self.navigationRing = ring
+            ring.frame = rect.insetBy(dx: -3, dy: -2)
+            ring.borderWidth = 2
+            ring.cornerRadius = 8
+            ring.borderColor = NSColor.controlAccentColor.cgColor
+            self.settingsDocumentView.wantsLayer = true
+            self.settingsDocumentView.layer?.addSublayer(ring)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { ring.removeFromSuperlayer() }
+        }
     }
 
     private func buildUI() {
@@ -448,10 +569,26 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         heading.font = .systemFont(ofSize: 21, weight: .semibold)
         heading.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(heading)
+        guideReturn.translatesAutoresizingMaskIntoConstraints = false
+        guideReturn.isHidden = true
+        guideReturn.title = L10n.text("operations.title")
+        guideReturn.image = NSImage(systemSymbolName: "chevron.backward", accessibilityDescription: nil)
+        guideReturn.imagePosition = .imageLeading
+        guideReturn.bezelStyle = .rounded
+        guideReturn.target = self
+        guideReturn.action = #selector(returnToGuide)
+        content.addSubview(guideReturn)
+        NSLayoutConstraint.activate([
+            guideReturn.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -24),
+            guideReturn.centerYAnchor.constraint(equalTo: heading.centerYAnchor)
+        ])
         previewPanel.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(previewPanel)
         previewHeight = previewPanel.heightAnchor.constraint(equalToConstant: 0)
         previewHeight.isActive = true
+        guideBar.translatesAutoresizingMaskIntoConstraints = false
+        guideBar.isHidden = true
+        content.addSubview(guideBar)
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
@@ -478,6 +615,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             previewPanel.topAnchor.constraint(equalTo: heading.bottomAnchor, constant: 10),
             previewPanel.leadingAnchor.constraint(equalTo: heading.leadingAnchor),
             previewPanel.trailingAnchor.constraint(equalTo: heading.trailingAnchor),
+            guideBar.leadingAnchor.constraint(equalTo: previewPanel.leadingAnchor),
+            guideBar.trailingAnchor.constraint(equalTo: previewPanel.trailingAnchor),
+            guideBar.bottomAnchor.constraint(equalTo: previewPanel.bottomAnchor, constant: -6),
             scrollView.topAnchor.constraint(equalTo: previewPanel.bottomAnchor),
             scrollView.bottomAnchor.constraint(equalTo: content.bottomAnchor)
         ])
@@ -489,6 +629,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             settingsDocumentView.heightAnchor.constraint(greaterThanOrEqualTo: scrollView.contentView.heightAnchor)
         ])
 
+        makeOperationsGuide()
         categoryViews = [
             .general: makeGeneralSettingsView(),
             .movement: makeMovementSettingsView(),
@@ -663,7 +804,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         assistLayoutNote.textColor = .secondaryLabelColor
         assistLayoutNote.maximumNumberOfLines = 0
         stack.addArrangedSubview(assistLayoutNote)
-        demo(.assist, title: assistLayoutSwitchingCheckbox.title, from: assistLayoutSwitchingCheckbox, in: stack)
+        demo(.guide(.option), title: assistLayoutSwitchingCheckbox.title, from: assistLayoutSwitchingCheckbox, in: stack)
         return stack
     }
 
@@ -1093,7 +1234,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         ("settings.group.application", [.general]),
         ("settings.group.layout", [.resize, .movement, .ratios, .tabRecords]),
         ("settings.group.input", [.gesture, .detection, .commands]),
-        ("settings.category.experimental", [.experimental])
+        ("settings.group.help", [.guide, .experimental])
     ]
 
     private var rows: [(String, SettingsCategory?)] {
@@ -1123,7 +1264,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         let index = previewItems.count
         let row = groupRows(from: first, in: stack)
         previewItems.append(PreviewItem(anchor: row, scene: scene, title: title))
-        row.onEnter = { [weak self] in self?.displayPreview(index) }
+        row.onEnter = { [weak self] in
+            guard let self, self.linkedPointer != NSEvent.mouseLocation else { return }
+            self.linkedPointer = nil
+            self.displayPreview(index)
+        }
     }
 
     @discardableResult
@@ -1156,7 +1301,11 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             let first = index == 0 || !(children[index - 1] is SettingsRow)
             let last = index + 1 == children.count || !(children[index + 1] is SettingsRow)
             row.configureEdges(first: first, last: last)
-            stack.setCustomSpacing(last ? 9 : 0, after: row)
+            if stack is GuideSectionStack {
+                row.layer?.cornerRadius = 0
+            } else {
+                stack.setCustomSpacing(last ? 9 : 0, after: row)
+            }
         }
     }
 
@@ -1182,7 +1331,9 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     private func updatePreviewPanel() {
         let index = currentPreview
         previewPanel.subviews.forEach { $0.removeFromSuperview() }
-        previewHeight.constant = index == nil ? 0 : 180
+        let inGuide = selectedCategory == .guide && index != nil
+        guideBar.isHidden = !inGuide
+        previewHeight.constant = index == nil ? 0 : (inGuide ? 213 : 180)
         previewHost = nil
         guard let index else { return }
         let item = previewItems[index]
@@ -1201,7 +1352,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             caption.topAnchor.constraint(equalTo: host.bottomAnchor, constant: 5),
             caption.centerXAnchor.constraint(equalTo: previewPanel.centerXAnchor),
             host.centerXAnchor.constraint(equalTo: previewPanel.centerXAnchor),
-            host.centerYAnchor.constraint(equalTo: previewPanel.centerYAnchor, constant: -10)
+            host.topAnchor.constraint(equalTo: previewPanel.topAnchor, constant: 10)
         ])
     }
 
@@ -1251,7 +1402,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard rows.indices.contains(navigation.selectedRow), let category = rows[navigation.selectedRow].1 else { return }
+        guard !navigating, rows.indices.contains(navigation.selectedRow), let category = rows[navigation.selectedRow].1 else { return }
         finishRecording()
         showSettingsCategory(category, resetScroll: true)
     }
@@ -1260,13 +1411,25 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         _ category: SettingsCategory,
         resetScroll: Bool
     ) {
-        guard let view = categoryViews[category] else { return }
+        let view: NSView
+        if category == .guide {
+            guard GuideSection.allCases.indices.contains(guideBar.selectedSegment),
+                  let group = guideGroups[GuideSection.allCases[guideBar.selectedSegment]] else { return }
+            view = group
+        } else {
+            guard let page = categoryViews[category] else { return }
+            view = page
+        }
+        navigationRing?.removeFromSuperlayer()
+        linkedPointer = nil
+        scrollGeneration += 1
         if selectedCategory == .tabRecords, category != .tabRecords {
             selectingApps = false
             selectedApps.removeAll()
         }
         selectedCategory = category
         if category == .general { updateCaptureControls(allowed: capturePreflight()) }
+        guideReturn.isHidden = true
         heading.stringValue = category.title
         if category == .tabRecords { refreshConstraintRecords() }
         displayPreview(previewItems.firstIndex { $0.anchor.isDescendant(of: view) })
@@ -1351,13 +1514,6 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         if let row = line.superview as? SettingsRow {
             line.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -56).isActive = true
         }
-    }
-
-
-    private func sectionTitle(_ text: String) -> NSTextField {
-        let field = NSTextField.primaryLabel(text)
-        field.font = .systemFont(ofSize: 15, weight: .semibold)
-        return field
     }
 
 
@@ -1476,6 +1632,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             view.removeFromSuperview()
         }
         constraintIdentitiesByControlID.removeAll()
+        updateAppRows.removeAll()
 
         let records = constraintRegistry.records
         if selectedCategory == .tabRecords {
@@ -1499,13 +1656,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             let controlID = "constraint-record-\(index)"
             constraintIdentitiesByControlID[controlID] = record.identity
 
-            let appName = NSTextField.primaryLabel(record.displayName)
-            appName.font = .systemFont(ofSize: 13, weight: .semibold)
-            appName.toolTip = record.displayName
-            appName.lineBreakMode = .byTruncatingTail
+            var appName = record.displayName
 
             if record.candidateConflict || record.needsVerification {
-                appName.stringValue += L10n.text("settings.constraints.needs_review_suffix")
+                appName += L10n.text("settings.constraints.needs_review_suffix")
             }
 
             let inclusion = SettingsSwitch(title: L10n.text("apps.include"),
@@ -1542,10 +1696,58 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
             buttons.alignment = .centerY
             buttons.spacing = 8
 
-            for control in [appName, inclusion, buttons] as [NSView] {
-                constraintRecordsStack.addArrangedSubview(control)
+            let id = record.identity
+            let disclosure = AppDisclosure(name: appName, expanded: expandedApps.contains(id))
+            let detail = makeSettingsStack()
+            detail.spacing = 9
+            detail.edgeInsets = NSEdgeInsets(top: 2, left: SettingsRow.textInset, bottom: 8, right: 0)
+            detail.addArrangedSubview(inclusion)
+            inclusion.widthAnchor.constraint(equalTo: detail.widthAnchor, constant: -detail.edgeInsets.left).isActive = true
+            let options = makeSettingsStack()
+            options.spacing = 6
+            options.edgeInsets = NSEdgeInsets(top: 0, left: 18, bottom: 4, right: 0)
+            let boxes = SnapRestriction.allCases.enumerated().map { index, route in
+                let box = NSButton(checkboxWithTitle: L10n.text("apps.disable." + route.rawValue),
+                                   target: self, action: #selector(changeInputRestriction(_:)))
+                box.identifier = NSUserInterfaceItemIdentifier(controlID)
+                box.tag = index
+                box.state = record.disabledInputs?.contains(route) == true ? .on : .off
+                options.addArrangedSubview(box)
+                return box
             }
-            groupRows(from: appName, in: constraintRecordsStack)
+            detail.addArrangedSubview(options)
+            detail.addArrangedSubview(buttons)
+            let row = SettingsRow()
+            // The disclosure uses the leading margin for its chevron and hit target.
+            row.edgeInsets.left = 0
+            row.addArrangedSubview(disclosure)
+            disclosure.widthAnchor.constraint(equalTo: row.widthAnchor, constant: -row.edgeInsets.right).isActive = true
+            constraintRecordsStack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: constraintRecordsStack.widthAnchor).isActive = true
+            disclosure.changed = { [weak self, weak row, weak disclosure] expanded in
+                guard let self, let row, let disclosure else { return }
+                if expanded {
+                    self.expandedApps.insert(id)
+                    row.addArrangedSubview(detail)
+                    detail.widthAnchor.constraint(equalTo: disclosure.widthAnchor).isActive = true
+                } else {
+                    self.expandedApps.remove(id)
+                    row.removeArrangedSubview(detail)
+                    detail.removeFromSuperview()
+                }
+            }
+            if disclosure.expanded { disclosure.changed?(true) }
+            let sizeLabel = buttons.arrangedSubviews.first as? NSTextField
+            updateAppRows[id] = { [weak self, weak disclosure] value in
+                let included = value.snapExcluded != true
+                disclosure?.update(value)
+                boxes.forEach { $0.isEnabled = included }
+                verifyButton.isEnabled = included && self?.constraintMeasurementInProgress == false
+                deleteButton.isEnabled = included
+                sizeLabel?.textColor = included ? InterfacePalette.primaryText : .disabledControlTextColor
+                // Inspection is read-only, including while excluded.
+            }
+            updateAppRows[id]?(record)
         }
         styleSettingGroups(constraintRecordsStack)
     }
@@ -1615,7 +1817,17 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         // Keep the live NSSwitch in the row until its native animation finishes.
         editAppManagement(refreshRecords: false) {
             try constraintRegistry.setExcluded(sender.state == .off, for: identity)
+            if let record = constraintRegistry.record(for: identity) { updateAppRows[identity]?(record) }
             onAppExclusionsChanged?()
+        }
+    }
+
+    @objc private func changeInputRestriction(_ sender: NSButton) {
+        guard let id = constraintIdentity(for: sender), SnapRestriction.allCases.indices.contains(sender.tag) else { return }
+        editAppManagement(refreshRecords: false) {
+            try constraintRegistry.setDisabled(sender.state == .on, input: SnapRestriction.allCases[sender.tag], for: id)
+            if let record = constraintRegistry.record(for: id) { updateAppRows[id]?(record) }
+            onInputRestrictionsChanged?()
         }
     }
 
@@ -1633,6 +1845,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         }
         editAppManagement {
             try constraintRegistry.registerApp(identity: app.identity, displayName: app.displayName)
+            expandedApps.insert(app.identity)
         }
     }
 
@@ -1698,9 +1911,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
         editAppManagement {
             let exclusionChanged = selectedApps.contains { constraintRegistry.record(for: $0)?.snapExcluded == true }
             try constraintRegistry.deleteApps(selectedApps)
+            expandedApps.subtract(selectedApps)
             selectedApps.removeAll()
             selectingApps = false
-            if exclusionChanged { onAppExclusionsChanged?() }
+            if exclusionChanged { onAppExclusionsChanged?() } else { onInputRestrictionsChanged?() }
         }
     }
 
@@ -2246,8 +2460,10 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate, NSTa
     }
 
     private func positionScrollViewAtTop() {
+        scrollGeneration += 1
+        let generation = scrollGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
+            guard let self, generation == self.scrollGeneration else { return }
             self.window?.contentView?.layoutSubtreeIfNeeded()
             guard let documentView = self.scrollView.documentView else { return }
             documentView.layoutSubtreeIfNeeded()

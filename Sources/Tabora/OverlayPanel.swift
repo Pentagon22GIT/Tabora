@@ -300,8 +300,8 @@ final class OverlayPanel {
 
     private func applyStyle(to panel: NSPanel, isActive: Bool) {
         guard let view = panel.contentView else { return }
-        panel.contentView?.layer?.backgroundColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.22 : 0.15))
-        panel.contentView?.layer?.borderColor = view.layerColor(InterfacePalette.placementGuide.withAlphaComponent(isActive ? 0.90 : 0.64))
+        panel.contentView?.layer?.backgroundColor = view.layerColor(isActive ? InterfacePalette.activePlacementFill : InterfacePalette.placementGuide.withAlphaComponent(0.15))
+        panel.contentView?.layer?.borderColor = view.layerColor(isActive ? InterfacePalette.activePlacementBorder : InterfacePalette.placementGuide.withAlphaComponent(0.64))
         panel.contentView?.layer?.borderWidth = isActive ? 2 : 1.5
     }
 

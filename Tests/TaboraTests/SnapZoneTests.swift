@@ -169,28 +169,25 @@ final class SnapZoneTests: XCTestCase {
         ]
         for (occupied, threeWindow) in cases {
             XCTAssertEqual(
-                AssistCompletionLayoutPolicy.layoutForModifierState(
+                AssistCompletionLayoutPolicy.alternateLayout(
                     occupiedZones: occupied,
                     currentLayout:
-                        AssistCompletionLayoutPolicy.fourWindowZones,
-                    modifierIsPressed: true
+                        AssistCompletionLayoutPolicy.fourWindowZones
                 ),
                 threeWindow
             )
             XCTAssertEqual(
-                AssistCompletionLayoutPolicy.layoutForModifierState(
+                AssistCompletionLayoutPolicy.alternateLayout(
                     occupiedZones: occupied,
-                    currentLayout: threeWindow,
-                    modifierIsPressed: false
+                    currentLayout: threeWindow
                 ),
                 AssistCompletionLayoutPolicy.fourWindowZones
             )
         }
         XCTAssertNil(
-            AssistCompletionLayoutPolicy.layoutForModifierState(
+            AssistCompletionLayoutPolicy.alternateLayout(
                 occupiedZones: [.topLeft, .bottomRight],
-                currentLayout: AssistCompletionLayoutPolicy.fourWindowZones,
-                modifierIsPressed: true
+                currentLayout: AssistCompletionLayoutPolicy.fourWindowZones
             )
         )
     }
@@ -208,18 +205,16 @@ final class SnapZoneTests: XCTestCase {
         ]
         for (occupied, twoWindow, threeWindow) in cases {
             XCTAssertEqual(
-                AssistCompletionLayoutPolicy.layoutForModifierState(
+                AssistCompletionLayoutPolicy.alternateLayout(
                     occupiedZones: occupied,
-                    currentLayout: twoWindow,
-                    modifierIsPressed: true
+                    currentLayout: twoWindow
                 ),
                 threeWindow
             )
             XCTAssertEqual(
-                AssistCompletionLayoutPolicy.layoutForModifierState(
+                AssistCompletionLayoutPolicy.alternateLayout(
                     occupiedZones: occupied,
-                    currentLayout: threeWindow,
-                    modifierIsPressed: false
+                    currentLayout: threeWindow
                 ),
                 twoWindow
             )
@@ -236,7 +231,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayoutStartingFromHalf(
                 occupiedZones: occupied,
-                modifierIsPressed: true,
+                prefersThree: true,
                 oppositeHalfCandidateCount: 2,
                 maximumDistinctSplitAssignments: 2
             ),
@@ -245,7 +240,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayoutStartingFromHalf(
                 occupiedZones: occupied,
-                modifierIsPressed: true,
+                prefersThree: true,
                 oppositeHalfCandidateCount: 1,
                 maximumDistinctSplitAssignments: 1
             ),
@@ -254,7 +249,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayoutStartingFromHalf(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 oppositeHalfCandidateCount: 1,
                 maximumDistinctSplitAssignments: 2
             ),
@@ -263,7 +258,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayoutStartingFromHalf(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 oppositeHalfCandidateCount: 0,
                 maximumDistinctSplitAssignments: 2
             ), [.leftHalf, .topRight, .bottomRight]
@@ -271,7 +266,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertNil(
             AssistCompletionLayoutPolicy.completionLayoutStartingFromHalf(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 oppositeHalfCandidateCount: 0,
                 maximumDistinctSplitAssignments: 1
             )
@@ -283,7 +278,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayout(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 maximumDistinctFourWindowAssignments: 2,
                 mergedHalfCandidateCount: 1
             ),
@@ -292,7 +287,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayout(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 maximumDistinctFourWindowAssignments: 1,
                 mergedHalfCandidateCount: 1
             ),
@@ -301,7 +296,7 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayout(
                 occupiedZones: occupied,
-                modifierIsPressed: true,
+                prefersThree: true,
                 maximumDistinctFourWindowAssignments: 2,
                 mergedHalfCandidateCount: 1
             ),
@@ -310,31 +305,35 @@ final class SnapZoneTests: XCTestCase {
         XCTAssertNil(
             AssistCompletionLayoutPolicy.completionLayout(
                 occupiedZones: occupied,
-                modifierIsPressed: false,
+                prefersThree: false,
                 maximumDistinctFourWindowAssignments: 0,
                 mergedHalfCandidateCount: 0
             )
         )
-        XCTAssertNil(
+        XCTAssertEqual(
             AssistCompletionLayoutPolicy.completionLayout(
                 occupiedZones: occupied,
-                modifierIsPressed: true,
+                prefersThree: true,
                 maximumDistinctFourWindowAssignments: 2,
                 mergedHalfCandidateCount: 0
-            )
+            ), AssistCompletionLayoutPolicy.fourWindowZones
         )
     }
 
-    func testAssistLayoutModifierAcceptsOnlyOption() {
-        XCTAssertTrue(
-            AssistLayoutModifierPolicy.isPressed(in: .maskAlternate)
-        )
-        XCTAssertFalse(
-            AssistLayoutModifierPolicy.isPressed(in: .maskShift)
-        )
-        XCTAssertFalse(
-            AssistLayoutModifierPolicy.isPressed(in: .maskCommand)
-        )
+    func testAssistOptionOnlyTogglesOnFreshPress() {
+        var toggle = AssistOptionToggle(flags: .maskAlternate)
+        XCTAssertFalse(toggle.pressed(.maskAlternate))
+        XCTAssertFalse(toggle.pressed([]))
+        for modifier in [CGEventFlags.maskShift, .maskCommand, .maskControl, .maskSecondaryFn] {
+            XCTAssertFalse(toggle.pressed([modifier, .maskAlternate]))
+            XCTAssertFalse(toggle.pressed(.maskAlternate))
+            XCTAssertFalse(toggle.pressed([]))
+        }
+        for _ in 0..<3 {
+            XCTAssertTrue(toggle.pressed(.maskAlternate))
+            XCTAssertFalse(toggle.pressed(.maskAlternate))
+            XCTAssertFalse(toggle.pressed([]))
+        }
     }
 
     func testAssistCandidateCompletionRequiresDistinctWindows() {

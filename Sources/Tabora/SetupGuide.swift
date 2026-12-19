@@ -96,6 +96,14 @@ final class SetupGuide: NSObject, ObservableObject, NSWindowDelegate {
     @Published var loginError = false
     let upgrade: InstallationJournal?
     let installed: [SetupApplication]
+    private(set) var openOperations = false
+
+    func showOperations() {
+        guard firstRun, stage == .finish, completed, !transitioning else { return }
+        openOperations = true
+        finish()
+    }
+
     var onComplete: (() -> Void)?
     var onInterrupt: (() -> Void)?
     private var committed = false

@@ -360,23 +360,22 @@ enum AssistCompletionLayoutPolicy {
         }
     }
 
-    static func layoutForModifierState(
+    static func alternateLayout(
         occupiedZones: Set<SnapZone>,
-        currentLayout: [SnapZone],
-        modifierIsPressed: Bool
+        currentLayout: [SnapZone]
     ) -> [SnapZone]? {
         let current = Set(currentLayout)
         if let threeWindow = threeWindowZones(
             occupiedZones: occupiedZones
         ), current == Set(fourWindowZones)
                 || current == Set(threeWindow) {
-            return modifierIsPressed ? threeWindow : fourWindowZones
+            return current == Set(fourWindowZones) ? threeWindow : fourWindowZones
         }
         if let twoWindow = twoWindowZones(occupiedZones: occupiedZones),
            let threeWindow = threeWindowZonesStartingFromHalf(
                occupiedZones: occupiedZones
            ), current == Set(twoWindow) || current == Set(threeWindow) {
-            return modifierIsPressed ? threeWindow : twoWindow
+            return current == Set(twoWindow) ? threeWindow : twoWindow
         }
         return nil
     }
@@ -385,16 +384,14 @@ enum AssistCompletionLayoutPolicy {
     /// have been evaluated with their own candidate constraints.
     static func completionLayout(
         occupiedZones: Set<SnapZone>,
-        modifierIsPressed: Bool,
+        prefersThree: Bool,
         maximumDistinctFourWindowAssignments: Int,
         mergedHalfCandidateCount: Int
     ) -> [SnapZone]? {
         guard let threeWindow = threeWindowZones(
             occupiedZones: occupiedZones
         ) else { return nil }
-        if modifierIsPressed {
-            return mergedHalfCandidateCount > 0 ? threeWindow : nil
-        }
+        if prefersThree, mergedHalfCandidateCount > 0 { return threeWindow }
         if maximumDistinctFourWindowAssignments >= 2 {
             return fourWindowZones
         }
@@ -407,7 +404,7 @@ enum AssistCompletionLayoutPolicy {
     /// unavailable, the ordinary two-window Assist remains usable.
     static func completionLayoutStartingFromHalf(
         occupiedZones: Set<SnapZone>,
-        modifierIsPressed: Bool,
+        prefersThree: Bool,
         oppositeHalfCandidateCount: Int,
         maximumDistinctSplitAssignments: Int
     ) -> [SnapZone]? {
@@ -416,16 +413,26 @@ enum AssistCompletionLayoutPolicy {
         ), let threeWindow = threeWindowZonesStartingFromHalf(
             occupiedZones: occupiedZones
         ) else { return nil }
-        if maximumDistinctSplitAssignments >= 2, modifierIsPressed || oppositeHalfCandidateCount == 0 {
+        if maximumDistinctSplitAssignments >= 2, prefersThree || oppositeHalfCandidateCount == 0 {
             return threeWindow
         }
         return oppositeHalfCandidateCount > 0 ? twoWindow : nil
     }
 }
 
-enum AssistLayoutModifierPolicy {
-    static func isPressed(in flags: CGEventFlags) -> Bool {
-        flags.contains(.maskAlternate)
+/// Seed from the physical state when the picker opens. Neither a held
+/// gesture modifier nor releasing another modifier counts as a new press.
+struct AssistOptionToggle {
+    private var down: Bool
+
+    init(flags: CGEventFlags) {
+        down = flags.contains(.maskAlternate)
+    }
+
+    mutating func pressed(_ flags: CGEventFlags) -> Bool {
+        let wasDown = down
+        down = flags.contains(.maskAlternate)
+        return down && !wasDown && flags.intersection([.maskShift, .maskControl, .maskCommand, .maskSecondaryFn]).isEmpty
     }
 }
 

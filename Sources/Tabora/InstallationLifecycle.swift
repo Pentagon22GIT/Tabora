@@ -65,6 +65,7 @@ enum InstallationPresentation {
 }
 
 final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
+    private(set) var openOperations = false
     var onComplete: (() -> Void)?
     private var language: AppLanguage
     private var step = 0
@@ -204,6 +205,14 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
             next.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
         if presentation == .initialSetup && step == 1 {
+            let learn = NSButton(title: text("operations.learn"), target: self, action: #selector(learnMore))
+            learn.bezelStyle = .rounded
+            learn.translatesAutoresizingMaskIntoConstraints = false
+            footer.addSubview(learn)
+            NSLayoutConstraint.activate([
+                learn.trailingAnchor.constraint(equalTo: next.leadingAnchor, constant: -12),
+                learn.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
+            ])
             let back = NSButton(title: text("setup.back"), target: self, action: #selector(goBack))
             back.bezelStyle = .rounded
             back.translatesAutoresizingMaskIntoConstraints = false
@@ -228,7 +237,9 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
     @objc private func openAccessibility() {
         NSWorkspace.shared.open(WindowControlPermissionText.settingsURL)
     }
-    @objc private func advance() {
+    @objc private func learnMore() { completeStep(showOperations: true) }
+    @objc private func advance() { completeStep(showOperations: false) }
+    private func completeStep(showOperations: Bool) {
         if presentation != .initialSetup {
             if presentation == .informationUpdate { AppInformationNotice.markViewed(defaults: defaults) }
             close()
@@ -269,6 +280,7 @@ final class InitialSetupWindowController: NSWindowController, NSWindowDelegate {
         if previews.state == .on && !CGPreflightScreenCaptureAccess() {
             _ = CGRequestScreenCaptureAccess()
         }
+        openOperations = showOperations
         close()
         onComplete?()
     }

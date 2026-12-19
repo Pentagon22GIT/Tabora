@@ -25,6 +25,9 @@
 
 ## 派生処理とライフサイクル
 
+- 配置候補はキーウィンドウにならない。前面のアプリ・ウィンドウを確認できないとき、保護された入力中、競合する割り当てや修飾キーがあるときは新しいキー操作を引き受けない。文字列への変換、入力の再送、キー履歴の保存をしない。
+- Returnは入力元と表示世代をAXの準備完了時にも照合する。Optionで表示を作り直す場合は同一ウィンドウの選択だけを復元し、確定待ちや前の表示で始まったキーリピートを新しい候補に適用しない。
+- 表示終了後に処理するのは受理済みのキーの長押しと解放だけとし、解放を見失った場合にも監視を終了する。以前の表示世代からの確定で新しい候補を操作しない。
 - 通常Mission Control Previewのgroup数・member数が増えても、実行中のScreenCaptureKit取得数とOperationQueueは固定上限を超えない。上限到達はactiveな待機要求を破棄する根拠にせず、物理window単位の合流とdisplay間round-robin・display内FIFOで全候補へ有限の実行機会を与える。MC transientは別のsingle-flight / byte / work gateを持つ。
 - PreviewのGroup HOT/COLDはcompleteなWindow Server evidenceだけで更新する。全exact memberが現在のon-screen censusに存在する場合だけmember-relativeな外部occlusionを評価し、Group内member ordering、unionの空白、隣接Displayの共有1 pt境界spillをCOLD根拠にしない。全memberがcomplete censusから外れた場合は`COLD-not-visible`としてHOT leaseを閉じるが画像取得は行わない。partial / incomplete / transform中は`indeterminate`として直前状態を破壊しない。
 - PreviewのCOLD-visible候補はphysical occlusionを先に証明し、そのcandidateだけをAX意味分類する。明示的な`AXDialog` / `AXSystemDialog` / modal / exact attached sheetだけをauxiliaryとしてCOLD根拠から除外し、未知・独自subrole・一時的な解決失敗をauxiliaryへ昇格しない。UNKNOWNのsemantic evidenceはexact candidate単位に保ちつつ、Group-level physical occlusionには有限confirmation budgetを持たせ、candidate churnで0.15秒再観測を無期限化してはいけない。
@@ -44,7 +47,7 @@
 - COLD/geometryのcooldownは要求の破棄ではなくadmission保留である。実行中取得の後に成立したtriggerを先行取得へ吸収せず、最新keyの追従要求を1件保持する。
 - Mission Control / Space / display変形中は全preview triggerに共通するdesktop stability gateを閉じる。非同期結果は通常desktopでidentity・display・geometry・byte budgetを再検証するまでcacheへ適用しない。
 - 2 / 3 / 4分割Assist切り替えはPicker表示だけを変更し、選択前にwindow frame、group membership、restore state、Mission Control stateを変更しない。
-- AssistのOption monitorはPicker sessionだけが所有し、通常コマンド用Carbon HotKeyやkeyboard event経路へ流さずeventも消費しない。Picker表示session外ではmodifier-state timerを保持しない。
+- AssistのOption monitorはPicker sessionだけが所有し、通常コマンド用Carbon HotKeyやkeyboard event経路へ流さずeventも消費しない。Picker表示session外では修飾キーの監視を解除する。表示開始時の押しっぱなし、キーを離したとき、他の修飾キーを離したときは切り替えない。
 - Option monitorはSnap transaction中には開始しない。ただし次のPickerが先に提示された場合はtransaction完了の復帰点で監視可否を必ず再評価し、表示中sessionを監視なしで残さない。
 - 2面と1面の切り替えは同じpreview loader/cacheを保持し、表示形式の変更だけを理由にWindow Server captureを再予約しない。Quarter 2面の完成可否はzoneごとの候補数合計ではなく異なるwindowのmatchingで判定し、単一Halfからの分割も同じ条件を要求する。
 - 最大化したウィンドウの復元記録は、そのウィンドウにのみ属する。最大化を理由に他のグループの状態や交換可否を変更したり、対象をAssistの予約済み候補に加えたりしない。Assistの候補として選んだ場合、分割配置の確定時に初めてその枠へ登録する。
@@ -97,6 +100,7 @@
 
 ## App Constraint
 
+- アプリ全体の除外は入力方法別の指定に優先する。入力方法別の除外だけではメニュー、候補、記録した寸法、既存グループを無効化しない。
 1. 通常resize履歴をApp Constraintとして記録しない。Taboraが実際に送ったAX mutationについて、settle後accepted boundaryと原因分類を確認できた`confirmedAppRejection`だけをlearning evidenceにする。
 2. `requested != accepted`だけでconstraintを確定しない。screen limit / system limit / peer known constraint / AX failure / liveness unknown / orthogonal ambiguityはapp rejectionではない。
 3. `ConstraintBoundState.unknown`またはAX / Window Serverの一時的不確実性だけでgroupをretireしてはいけない。constraint由来departureは`confirmedAppRejection`だけが認可する。
